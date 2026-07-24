@@ -1,0 +1,15 @@
+# Environment
+.env
+
+# Go
+/backend/bin/
+*.exe
+*.test
+*.out
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
