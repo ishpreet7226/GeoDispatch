@@ -34,3 +34,11 @@ func TestNewCounterRegisters(t *testing.T) {
 	}
 	c.WithLabelValues("success").Inc()
 }
+
+func TestNewGaugeRegisters(t *testing.T) {
+	g := NewGauge("test_gauge", "test gauge")
+	if g == nil {
+		t.Fatal("expected non-nil gauge")
+	}
+	g.Set(1)
+}

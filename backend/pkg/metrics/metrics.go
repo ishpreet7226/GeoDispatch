@@ -33,3 +33,12 @@ func NewCounter(name, help string, labels []string) *prometheus.CounterVec {
 		Help: help,
 	}, labels)
 }
+
+// NewGauge registers and returns a gauge with the given name and help text
+// on the default registry.
+func NewGauge(name, help string) prometheus.Gauge {
+	return promauto.NewGauge(prometheus.GaugeOpts{
+		Name: name,
+		Help: help,
+	})
+}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 )
 
@@ -28,6 +29,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /drivers/login", h.handleLogin)
 	mux.HandleFunc("PATCH /drivers/availability", h.withAuth(h.handleAvailability))
 	mux.HandleFunc("GET /drivers/me", h.withAuth(h.handleMe))
+	mux.HandleFunc("GET /drivers/nearby", h.handleNearby)
 }
 
 func (h *Handler) handleRegister(w http.ResponseWriter, r *http.Request) {
@@ -129,6 +131,47 @@ func (h *Handler) handleMe(w http.ResponseWriter, r *http.Request) {
 		"status":       d.Status,
 		"created_at":   d.CreatedAt,
 	})
+}
+
+// handleNearby returns online drivers near a point. It is an internal
+// endpoint intended for consumption by the Matching Service.
+func (h *Handler) handleNearby(w http.ResponseWriter, r *http.Request) {
+	lat, err := strconv.ParseFloat(r.URL.Query().Get("lat"), 64)
+	if err != nil || lat < -90 || lat > 90 {
+		writeError(w, http.StatusBadRequest, "invalid_lat", "lat must be a number between -90 and 90")
+		return
+	}
+	lng, err := strconv.ParseFloat(r.URL.Query().Get("lng"), 64)
+	if err != nil || lng < -180 || lng > 180 {
+		writeError(w, http.StatusBadRequest, "invalid_lng", "lng must be a number between -180 and 180")
+		return
+	}
+
+	radiusKm := 2.0
+	if v := r.URL.Query().Get("radius_km"); v != "" {
+		radiusKm, err = strconv.ParseFloat(v, 64)
+		if err != nil || radiusKm <= 0 {
+			writeError(w, http.StatusBadRequest, "invalid_radius", "radius_km must be a positive number")
+			return
+		}
+	}
+
+	count := 10
+	if v := r.URL.Query().Get("count"); v != "" {
+		count, err = strconv.Atoi(v)
+		if err != nil || count <= 0 {
+			writeError(w, http.StatusBadRequest, "invalid_count", "count must be a positive integer")
+			return
+		}
+	}
+
+	drivers, err := h.service.NearbyDrivers(r.Context(), lat, lng, radiusKm, count)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "internal_error", "could not query nearby drivers")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{"drivers": drivers})
 }
 
 // withAuth extracts and validates the Bearer JWT, injecting the driver ID

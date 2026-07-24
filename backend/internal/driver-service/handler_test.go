@@ -99,3 +99,50 @@ func TestHandleAvailability_WithAuth(t *testing.T) {
 		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestHandleNearby_InvalidLat(t *testing.T) {
+	h, _ := newTestHandler()
+	mux := http.NewServeMux()
+	h.Register(mux)
+
+	rec := doRequest(t, mux, http.MethodGet, "/drivers/nearby?lat=999&lng=0", nil, "")
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestHandleNearby_NoGeoRepositoryConfigured(t *testing.T) {
+	h, _ := newTestHandler()
+	mux := http.NewServeMux()
+	h.Register(mux)
+
+	rec := doRequest(t, mux, http.MethodGet, "/drivers/nearby?lat=1&lng=1", nil, "")
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestHandleNearby_Success(t *testing.T) {
+	repo := newFakeRepo()
+	geo := newFakeGeoRepo()
+	geo.nearby = []NearbyDriver{{DriverID: "driver-1", DistanceKM: 0.3, Status: "online"}}
+	svc := NewService(repo, fakeTokenManager{}).WithGeo(geo)
+	h := NewHandler(svc)
+	mux := http.NewServeMux()
+	h.Register(mux)
+
+	rec := doRequest(t, mux, http.MethodGet, "/drivers/nearby?lat=37.77&lng=-122.41&radius_km=2&count=5", nil, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var body struct {
+		Drivers []NearbyDriver `json:"drivers"`
+	}
+	if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(body.Drivers) != 1 || body.Drivers[0].DriverID != "driver-1" {
+		t.Fatalf("unexpected drivers: %+v", body.Drivers)
+	}
+}

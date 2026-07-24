@@ -61,6 +61,41 @@ func (f *fakeRepo) UpdateStatus(_ context.Context, id, status string) error {
 	return nil
 }
 
+type fakeGeoRepo struct {
+	locations map[string]LocationUpdate
+	statuses  map[string]string
+	nearby    []NearbyDriver
+	nearbyErr error
+}
+
+func newFakeGeoRepo() *fakeGeoRepo {
+	return &fakeGeoRepo{locations: map[string]LocationUpdate{}, statuses: map[string]string{}}
+}
+
+func (f *fakeGeoRepo) UpdateLocation(_ context.Context, u LocationUpdate) error {
+	f.locations[u.DriverID] = u
+	f.statuses[u.DriverID] = "online"
+	return nil
+}
+
+func (f *fakeGeoRepo) SetStatus(_ context.Context, driverID, status string) error {
+	f.statuses[driverID] = status
+	return nil
+}
+
+func (f *fakeGeoRepo) RemoveDriver(_ context.Context, driverID string) error {
+	delete(f.locations, driverID)
+	delete(f.statuses, driverID)
+	return nil
+}
+
+func (f *fakeGeoRepo) Nearby(_ context.Context, _, _, _ float64, _ int) ([]NearbyDriver, error) {
+	if f.nearbyErr != nil {
+		return nil, f.nearbyErr
+	}
+	return f.nearby, nil
+}
+
 type fakeTokenManager struct{}
 
 func (fakeTokenManager) GenerateToken(userID, role string) (string, time.Time, error) {
@@ -186,5 +221,99 @@ func TestGetProfile_NotFound(t *testing.T) {
 	_, err := svc.GetProfile(context.Background(), "missing")
 	if !errors.Is(err, ErrNotFound) {
 		t.Fatalf("expected ErrNotFound, got %v", err)
+	}
+}
+
+func TestRecordLocation_Success(t *testing.T) {
+	geo := newFakeGeoRepo()
+	svc := NewService(newFakeRepo(), fakeTokenManager{}).WithGeo(geo)
+
+	err := svc.RecordLocation(context.Background(), LocationUpdate{DriverID: "driver-1", Lat: 37.77, Lng: -122.41})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if _, ok := geo.locations["driver-1"]; !ok {
+		t.Fatal("expected location to be recorded")
+	}
+}
+
+func TestRecordLocation_InvalidCoordinates(t *testing.T) {
+	svc := NewService(newFakeRepo(), fakeTokenManager{}).WithGeo(newFakeGeoRepo())
+
+	err := svc.RecordLocation(context.Background(), LocationUpdate{DriverID: "driver-1", Lat: 999, Lng: 0})
+	if !errors.Is(err, ErrInvalidLocation) {
+		t.Fatalf("expected ErrInvalidLocation, got %v", err)
+	}
+}
+
+func TestRecordLocation_NoGeoRepository(t *testing.T) {
+	svc := NewService(newFakeRepo(), fakeTokenManager{})
+
+	err := svc.RecordLocation(context.Background(), LocationUpdate{DriverID: "driver-1", Lat: 1, Lng: 1})
+	if !errors.Is(err, ErrGeoUnavailable) {
+		t.Fatalf("expected ErrGeoUnavailable, got %v", err)
+	}
+}
+
+func TestToggleAvailability_OfflineRemovesFromGeo(t *testing.T) {
+	repo := newFakeRepo()
+	repo.byID["driver-1"] = Driver{ID: "driver-1", Email: "john@example.com", Status: "online"}
+	geo := newFakeGeoRepo()
+	geo.locations["driver-1"] = LocationUpdate{DriverID: "driver-1"}
+	geo.statuses["driver-1"] = "online"
+
+	svc := NewService(repo, fakeTokenManager{}).WithGeo(geo)
+
+	if err := svc.ToggleAvailability(context.Background(), "driver-1", "offline"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if _, ok := geo.locations["driver-1"]; ok {
+		t.Error("expected driver to be removed from geo index")
+	}
+}
+
+func TestMarkDisconnected_SetsOfflineStatusOnly(t *testing.T) {
+	repo := newFakeRepo()
+	repo.byID["driver-1"] = Driver{ID: "driver-1", Status: "online"}
+	geo := newFakeGeoRepo()
+	geo.locations["driver-1"] = LocationUpdate{DriverID: "driver-1"}
+	geo.statuses["driver-1"] = "online"
+
+	svc := NewService(repo, fakeTokenManager{}).WithGeo(geo)
+
+	if err := svc.MarkDisconnected(context.Background(), "driver-1"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if geo.statuses["driver-1"] != "offline" {
+		t.Errorf("expected geo status offline, got %q", geo.statuses["driver-1"])
+	}
+	if _, ok := geo.locations["driver-1"]; !ok {
+		t.Error("expected driver to remain in geo index for reconnect")
+	}
+	if repo.byID["driver-1"].Status != "online" {
+		t.Error("expected persisted Postgres status to be untouched")
+	}
+}
+
+func TestNearbyDrivers_ReturnsFromGeo(t *testing.T) {
+	geo := newFakeGeoRepo()
+	geo.nearby = []NearbyDriver{{DriverID: "driver-1", DistanceKM: 0.5, Status: "online"}}
+	svc := NewService(newFakeRepo(), fakeTokenManager{}).WithGeo(geo)
+
+	results, err := svc.NearbyDrivers(context.Background(), 37.77, -122.41, 2, 10)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(results) != 1 || results[0].DriverID != "driver-1" {
+		t.Fatalf("unexpected results: %+v", results)
+	}
+}
+
+func TestNearbyDrivers_NoGeoRepository(t *testing.T) {
+	svc := NewService(newFakeRepo(), fakeTokenManager{})
+
+	_, err := svc.NearbyDrivers(context.Background(), 0, 0, 1, 10)
+	if !errors.Is(err, ErrGeoUnavailable) {
+		t.Fatalf("expected ErrGeoUnavailable, got %v", err)
 	}
 }

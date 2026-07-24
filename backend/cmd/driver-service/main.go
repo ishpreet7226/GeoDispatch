@@ -15,6 +15,7 @@ import (
 	"github.com/yourorg/geodispatch/pkg/logger"
 	"github.com/yourorg/geodispatch/pkg/metrics"
 	"github.com/yourorg/geodispatch/pkg/postgres"
+	"github.com/yourorg/geodispatch/pkg/redisclient"
 )
 
 const (
@@ -39,22 +40,40 @@ func main() {
 	}
 	defer pool.Close()
 
+	redisCtx, redisCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	redisClient, err := redisclient.NewClient(redisCtx, redisclient.Config{
+		Addr: config.GetEnv("REDIS_ADDR", "localhost:6379"),
+	})
+	redisCancel()
+	if err != nil {
+		log.Error("failed to connect to redis", "error", err)
+		os.Exit(1)
+	}
+	defer func() { _ = redisClient.Close() }()
+
 	tokenManager := auth.NewManager(
 		config.GetEnv("JWT_SECRET", "change-me-in-production"),
 		time.Duration(config.GetEnvInt("JWT_EXPIRY_HOURS", 24))*time.Hour,
 	)
 
 	repo := driver.NewPostgresRepository(pool)
-	service := driver.NewService(repo, tokenManager)
+	geoRepo := driver.NewRedisGeoRepository(redisClient)
+	service := driver.NewService(repo, tokenManager).WithGeo(geoRepo)
 	handler := driver.NewHandler(service)
+	hub := driver.NewHub(driver.NewWSMetrics())
+	wsHandler := driver.NewWSHandler(service, hub, log)
 
 	checker := health.NewChecker()
 	checker.AddCheck("postgres", func(ctx context.Context) error {
 		return pool.Ping(ctx)
 	})
+	checker.AddCheck("redis", func(ctx context.Context) error {
+		return redisClient.Ping(ctx).Err()
+	})
 
 	mux := http.NewServeMux()
 	handler.Register(mux)
+	wsHandler.Register(mux)
 	mux.HandleFunc("/healthz", checker.LivenessHandler())
 	mux.HandleFunc("/readyz", checker.ReadinessHandler())
 	mux.Handle("/metrics", metrics.Handler())
