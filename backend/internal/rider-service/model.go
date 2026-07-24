@@ -27,3 +27,30 @@ type LoginRequest struct {
 	Email    string `json:"email"`
 	Password string `json:"password"`
 }
+
+// RideRequest is a persisted ride request.
+type RideRequest struct {
+	ID              string
+	RiderID         string
+	Status          string // pending | matched | unmatched | cancelled
+	PickupLat       float64
+	PickupLng       float64
+	DropoffLat      float64
+	DropoffLng      float64
+	VehicleType     string
+	SurgeMultiplier float64
+	RequestedAt     time.Time
+	// Metadata carries the match outcome (driver_id, trip_id, eta_seconds)
+	// once the ride is matched, so GET /rides/:id can be served without a
+	// round trip to the Trip Service.
+	Metadata map[string]any
+}
+
+// SubmitRideRequest is the payload for POST /rides.
+type SubmitRideRequest struct {
+	PickupLat   float64 `json:"pickup_lat"`
+	PickupLng   float64 `json:"pickup_lng"`
+	DropoffLat  float64 `json:"dropoff_lat"`
+	DropoffLng  float64 `json:"dropoff_lng"`
+	VehicleType string  `json:"vehicle_type"`
+}

@@ -27,6 +27,9 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /riders/register", h.handleRegister)
 	mux.HandleFunc("POST /riders/login", h.handleLogin)
 	mux.HandleFunc("GET /riders/me", h.withAuth(h.handleMe))
+	mux.HandleFunc("POST /rides", h.withAuth(h.handleSubmitRide))
+	mux.HandleFunc("DELETE /rides/{id}", h.withAuth(h.handleCancelRide))
+	mux.HandleFunc("GET /rides/{id}", h.withAuth(h.handleGetRide))
 }
 
 func (h *Handler) handleRegister(w http.ResponseWriter, r *http.Request) {
@@ -99,6 +102,98 @@ func (h *Handler) handleMe(w http.ResponseWriter, r *http.Request) {
 		"phone":      rd.Phone,
 		"created_at": rd.CreatedAt,
 	})
+}
+
+func (h *Handler) handleSubmitRide(w http.ResponseWriter, r *http.Request) {
+	riderID, _ := r.Context().Value(riderIDContextKey).(string)
+
+	var req SubmitRideRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_body", "request body could not be parsed")
+		return
+	}
+
+	rr, match, err := h.service.SubmitRideRequest(r.Context(), riderID, req)
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrInvalidRequest):
+			writeError(w, http.StatusBadRequest, "invalid_request", "pickup and dropoff coordinates must be valid (lat: -90..90, lng: -180..180)")
+		case errors.Is(err, ErrActiveRequestExists):
+			writeError(w, http.StatusUnprocessableEntity, "active_request_exists", "rider already has an active pending ride request")
+		case errors.Is(err, ErrMatchingServiceUnavailable):
+			writeJSON(w, http.StatusAccepted, map[string]any{
+				"ride_request_id": rr.ID,
+				"status":          "pending",
+				"message":         "ride request accepted; matching is temporarily unavailable, please poll for status",
+			})
+		default:
+			writeError(w, http.StatusServiceUnavailable, "internal_error", "could not submit ride request")
+		}
+		return
+	}
+
+	resp := map[string]any{
+		"ride_request_id":  rr.ID,
+		"status":           rr.Status,
+		"surge_multiplier": rr.SurgeMultiplier,
+	}
+	if match.Matched {
+		resp["driver_id"] = match.DriverID
+		resp["eta_seconds"] = match.ETASeconds
+		resp["trip_id"] = match.TripID
+		resp["trip_status"] = match.TripStatus
+		writeJSON(w, http.StatusOK, resp)
+		return
+	}
+
+	resp["message"] = "no driver available"
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (h *Handler) handleCancelRide(w http.ResponseWriter, r *http.Request) {
+	riderID, _ := r.Context().Value(riderIDContextKey).(string)
+
+	rr, err := h.service.CancelRideRequest(r.Context(), riderID, r.PathValue("id"))
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrRideRequestNotFound), errors.Is(err, ErrNotRideOwner):
+			writeError(w, http.StatusNotFound, "not_found", "ride request not found")
+		case errors.Is(err, ErrNotCancellable):
+			writeError(w, http.StatusUnprocessableEntity, "not_cancellable", "ride request is no longer cancellable")
+		default:
+			writeError(w, http.StatusServiceUnavailable, "internal_error", "could not cancel ride request")
+		}
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]string{
+		"ride_request_id": rr.ID,
+		"status":          rr.Status,
+	})
+}
+
+func (h *Handler) handleGetRide(w http.ResponseWriter, r *http.Request) {
+	riderID, _ := r.Context().Value(riderIDContextKey).(string)
+
+	rr, err := h.service.GetRideStatus(r.Context(), riderID, r.PathValue("id"))
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrRideRequestNotFound), errors.Is(err, ErrNotRideOwner):
+			writeError(w, http.StatusNotFound, "not_found", "ride request not found")
+		default:
+			writeError(w, http.StatusServiceUnavailable, "internal_error", "could not fetch ride request")
+		}
+		return
+	}
+
+	resp := map[string]any{
+		"ride_request_id": rr.ID,
+		"status":          rr.Status,
+	}
+	if rr.Status == "matched" && rr.Metadata != nil {
+		resp["trip"] = rr.Metadata
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // withAuth extracts and validates the Bearer JWT, injecting the rider ID

@@ -44,8 +44,12 @@ func main() {
 		time.Duration(config.GetEnvInt("JWT_EXPIRY_HOURS", 24))*time.Hour,
 	)
 
+	matchingServiceURL := config.GetEnv("MATCHING_SERVICE_URL", "http://localhost:8083")
+	matchingClient := rider.NewHTTPMatchingClient(matchingServiceURL, 30*time.Second)
+
 	repo := rider.NewPostgresRepository(pool)
-	service := rider.NewService(repo, tokenManager)
+	rideRepo := rider.NewPostgresRideRequestRepository(pool)
+	service := rider.NewService(repo, tokenManager).WithRides(rideRepo, matchingClient)
 	handler := rider.NewHandler(service)
 
 	checker := health.NewChecker()

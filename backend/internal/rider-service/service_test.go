@@ -3,6 +3,7 @@ package rider
 import (
 	"context"
 	"errors"
+	"strconv"
 	"testing"
 	"time"
 
@@ -144,5 +145,195 @@ func TestGetProfile_NotFound(t *testing.T) {
 	_, err := svc.GetProfile(context.Background(), "missing")
 	if !errors.Is(err, ErrNotFound) {
 		t.Fatalf("expected ErrNotFound, got %v", err)
+	}
+}
+
+type fakeRideRepo struct {
+	byID   map[string]RideRequest
+	nextID int
+}
+
+func newFakeRideRepo() *fakeRideRepo {
+	return &fakeRideRepo{byID: map[string]RideRequest{}}
+}
+
+func (f *fakeRideRepo) Create(_ context.Context, rr RideRequest) (RideRequest, error) {
+	f.nextID++
+	rr.ID = "ride-" + strconv.Itoa(f.nextID)
+	rr.Status = "pending"
+	rr.RequestedAt = time.Now()
+	f.byID[rr.ID] = rr
+	return rr, nil
+}
+
+func (f *fakeRideRepo) GetByID(_ context.Context, id string) (RideRequest, error) {
+	rr, ok := f.byID[id]
+	if !ok {
+		return RideRequest{}, ErrRideRequestNotFound
+	}
+	return rr, nil
+}
+
+func (f *fakeRideRepo) GetActivePendingForRider(_ context.Context, riderID string) (RideRequest, error) {
+	for _, rr := range f.byID {
+		if rr.RiderID == riderID && rr.Status == "pending" {
+			return rr, nil
+		}
+	}
+	return RideRequest{}, ErrRideRequestNotFound
+}
+
+func (f *fakeRideRepo) UpdateStatus(_ context.Context, id, status string, metadata map[string]any) (RideRequest, error) {
+	rr, ok := f.byID[id]
+	if !ok {
+		return RideRequest{}, ErrRideRequestNotFound
+	}
+	rr.Status = status
+	if metadata != nil {
+		rr.Metadata = metadata
+	}
+	f.byID[id] = rr
+	return rr, nil
+}
+
+func (f *fakeRideRepo) CancelIfCancellable(_ context.Context, id string) (RideRequest, error) {
+	rr, ok := f.byID[id]
+	if !ok {
+		return RideRequest{}, ErrNotCancellable
+	}
+	if rr.Status != "pending" && rr.Status != "matched" {
+		return RideRequest{}, ErrNotCancellable
+	}
+	rr.Status = "cancelled"
+	f.byID[id] = rr
+	return rr, nil
+}
+
+type fakeMatchingClient struct {
+	response MatchResponse
+	err      error
+	calls    []MatchRequest
+}
+
+func (f *fakeMatchingClient) Match(_ context.Context, req MatchRequest) (MatchResponse, error) {
+	f.calls = append(f.calls, req)
+	if f.err != nil {
+		return MatchResponse{}, f.err
+	}
+	return f.response, nil
+}
+
+func validRideRequest() SubmitRideRequest {
+	return SubmitRideRequest{PickupLat: 37.7749, PickupLng: -122.4194, DropoffLat: 37.7899, DropoffLng: -122.4094}
+}
+
+func TestSubmitRideRequest_Matched(t *testing.T) {
+	rides := newFakeRideRepo()
+	matching := &fakeMatchingClient{response: MatchResponse{Matched: true, DriverID: "driver-1", TripID: "trip-1", TripStatus: "accepted", ETASeconds: 240}}
+	svc := NewService(newFakeRepo(), fakeTokenManager{}).WithRides(rides, matching)
+
+	rr, match, err := svc.SubmitRideRequest(context.Background(), "rider-1", validRideRequest())
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if rr.Status != "matched" {
+		t.Fatalf("expected status matched, got %q", rr.Status)
+	}
+	if !match.Matched || match.DriverID != "driver-1" {
+		t.Fatalf("unexpected match result: %+v", match)
+	}
+	if len(matching.calls) != 1 || matching.calls[0].RideRequestID != rr.ID {
+		t.Fatalf("expected matching to be called with the new ride request ID, got %+v", matching.calls)
+	}
+}
+
+func TestSubmitRideRequest_Unmatched(t *testing.T) {
+	rides := newFakeRideRepo()
+	matching := &fakeMatchingClient{response: MatchResponse{Matched: false}}
+	svc := NewService(newFakeRepo(), fakeTokenManager{}).WithRides(rides, matching)
+
+	rr, match, err := svc.SubmitRideRequest(context.Background(), "rider-1", validRideRequest())
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if rr.Status != "unmatched" {
+		t.Fatalf("expected status unmatched, got %q", rr.Status)
+	}
+	if match.Matched {
+		t.Fatal("expected match.Matched to be false")
+	}
+}
+
+func TestSubmitRideRequest_RejectsDuplicateActiveRequest(t *testing.T) {
+	rides := newFakeRideRepo()
+	// The first submit's match fails, so the ride request remains "pending".
+	matching := &fakeMatchingClient{err: ErrMatchingServiceUnavailable}
+	svc := NewService(newFakeRepo(), fakeTokenManager{}).WithRides(rides, matching)
+
+	if _, _, err := svc.SubmitRideRequest(context.Background(), "rider-1", validRideRequest()); !errors.Is(err, ErrMatchingServiceUnavailable) {
+		t.Fatalf("expected ErrMatchingServiceUnavailable on first submit, got %v", err)
+	}
+
+	_, _, err := svc.SubmitRideRequest(context.Background(), "rider-1", validRideRequest())
+	if !errors.Is(err, ErrActiveRequestExists) {
+		t.Fatalf("expected ErrActiveRequestExists, got %v", err)
+	}
+}
+
+func TestSubmitRideRequest_InvalidCoordinates(t *testing.T) {
+	rides := newFakeRideRepo()
+	matching := &fakeMatchingClient{}
+	svc := NewService(newFakeRepo(), fakeTokenManager{}).WithRides(rides, matching)
+
+	_, _, err := svc.SubmitRideRequest(context.Background(), "rider-1", SubmitRideRequest{PickupLat: 999})
+	if !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("expected ErrInvalidRequest, got %v", err)
+	}
+}
+
+func TestSubmitRideRequest_MatchingUnavailableKeepsRequestPending(t *testing.T) {
+	rides := newFakeRideRepo()
+	matching := &fakeMatchingClient{err: ErrMatchingServiceUnavailable}
+	svc := NewService(newFakeRepo(), fakeTokenManager{}).WithRides(rides, matching)
+
+	rr, _, err := svc.SubmitRideRequest(context.Background(), "rider-1", validRideRequest())
+	if !errors.Is(err, ErrMatchingServiceUnavailable) {
+		t.Fatalf("expected ErrMatchingServiceUnavailable, got %v", err)
+	}
+	if rr.Status != "pending" {
+		t.Fatalf("expected ride request to remain pending, got %q", rr.Status)
+	}
+}
+
+func TestCancelRideRequest_Success(t *testing.T) {
+	rides := newFakeRideRepo()
+	svc := NewService(newFakeRepo(), fakeTokenManager{}).WithRides(rides, &fakeMatchingClient{})
+
+	created, err := rides.Create(context.Background(), RideRequest{RiderID: "rider-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rr, err := svc.CancelRideRequest(context.Background(), "rider-1", created.ID)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if rr.Status != "cancelled" {
+		t.Fatalf("expected cancelled, got %q", rr.Status)
+	}
+}
+
+func TestCancelRideRequest_WrongRider(t *testing.T) {
+	rides := newFakeRideRepo()
+	svc := NewService(newFakeRepo(), fakeTokenManager{}).WithRides(rides, &fakeMatchingClient{})
+
+	created, err := rides.Create(context.Background(), RideRequest{RiderID: "rider-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = svc.CancelRideRequest(context.Background(), "rider-2", created.ID)
+	if !errors.Is(err, ErrNotRideOwner) {
+		t.Fatalf("expected ErrNotRideOwner, got %v", err)
 	}
 }

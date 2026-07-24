@@ -45,6 +45,20 @@ func GetEnvInt(key string, fallback int) int {
 	return i
 }
 
+// GetEnvFloat returns the environment variable parsed as a float64, or
+// fallback if unset/empty/invalid.
+func GetEnvFloat(key string, fallback float64) float64 {
+	v := os.Getenv(key)
+	if v == "" {
+		return fallback
+	}
+	f, err := strconv.ParseFloat(v, 64)
+	if err != nil {
+		return fallback
+	}
+	return f
+}
+
 func getEnv(key, fallback string) string {
 	if v := os.Getenv(key); v != "" {
 		return v
