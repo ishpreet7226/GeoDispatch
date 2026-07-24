@@ -8,10 +8,13 @@ import (
 	"syscall"
 	"time"
 
+	driver "github.com/yourorg/geodispatch/internal/driver-service"
+	"github.com/yourorg/geodispatch/pkg/auth"
 	"github.com/yourorg/geodispatch/pkg/config"
 	"github.com/yourorg/geodispatch/pkg/health"
 	"github.com/yourorg/geodispatch/pkg/logger"
 	"github.com/yourorg/geodispatch/pkg/metrics"
+	"github.com/yourorg/geodispatch/pkg/postgres"
 )
 
 const (
@@ -23,9 +26,35 @@ func main() {
 	cfg := config.Load(serviceName, defaultPort)
 	log := logger.New(cfg.ServiceName, cfg.LogLevel)
 
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	pool, err := postgres.NewPool(ctx, postgres.Config{
+		URL:     config.GetEnv("POSTGRES_URL", "postgres://geodispatch:geodispatch@localhost:5432/geodispatch?sslmode=disable"),
+		MinConn: int32(config.GetEnvInt("PG_POOL_MIN", 2)),
+		MaxConn: int32(config.GetEnvInt("PG_POOL_MAX", 10)),
+	})
+	cancel()
+	if err != nil {
+		log.Error("failed to connect to postgres", "error", err)
+		os.Exit(1)
+	}
+	defer pool.Close()
+
+	tokenManager := auth.NewManager(
+		config.GetEnv("JWT_SECRET", "change-me-in-production"),
+		time.Duration(config.GetEnvInt("JWT_EXPIRY_HOURS", 24))*time.Hour,
+	)
+
+	repo := driver.NewPostgresRepository(pool)
+	service := driver.NewService(repo, tokenManager)
+	handler := driver.NewHandler(service)
+
 	checker := health.NewChecker()
+	checker.AddCheck("postgres", func(ctx context.Context) error {
+		return pool.Ping(ctx)
+	})
 
 	mux := http.NewServeMux()
+	handler.Register(mux)
 	mux.HandleFunc("/healthz", checker.LivenessHandler())
 	mux.HandleFunc("/readyz", checker.ReadinessHandler())
 	mux.Handle("/metrics", metrics.Handler())
@@ -49,9 +78,9 @@ func main() {
 	<-stop
 
 	log.Info("shutting down")
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if err := srv.Shutdown(ctx); err != nil {
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer shutdownCancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
 		log.Error("graceful shutdown failed", "error", err)
 	}
 }
