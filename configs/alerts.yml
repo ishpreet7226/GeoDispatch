@@ -1,0 +1,65 @@
+groups:
+  - name: geodispatch
+    rules:
+
+    - alert: HighMatchingLatency
+      expr: histogram_quantile(0.99, rate(geodispatch_matching_latency_seconds_bucket[5m])) > 0.5
+      for: 2m
+      labels:
+        severity: warning
+      annotations:
+        summary: "Matching P99 > 500ms"
+        description: "Matching service p99 latency has exceeded 500ms for 2 minutes."
+
+    - alert: HighErrorRate
+      expr: rate(geodispatch_http_requests_total{status_code=~"5.."}[5m]) > 0.01
+      for: 5m
+      labels:
+        severity: critical
+      annotations:
+        summary: "High HTTP 5xx error rate"
+        description: "HTTP 5xx rate > 1% for 5 minutes."
+
+    - alert: KafkaConsumerLag
+      expr: geodispatch_kafka_consumer_lag{group!="analytics-service-cg"} > 1000
+      for: 5m
+      labels:
+        severity: warning
+      annotations:
+        summary: "Kafka consumer lag > 1000"
+        description: "Consumer group {{ $labels.group }} has lag > 1000 on topic {{ $labels.topic }}."
+
+    - alert: DLQMessageReceived
+      expr: increase(geodispatch_kafka_dlq_messages_total[1m]) > 0
+      labels:
+        severity: critical
+      annotations:
+        summary: "DLQ message received"
+        description: "Messages are being sent to the dead-letter queue on topic {{ $labels.source_topic }}."
+
+    - alert: RedisMemoryHigh
+      expr: redis_memory_used_bytes / redis_memory_max_bytes > 0.8
+      for: 5m
+      labels:
+        severity: warning
+      annotations:
+        summary: "Redis memory usage > 80%"
+        description: "Redis is using more than 80% of its configured maxmemory."
+
+    - alert: NoOnlineDrivers
+      expr: geodispatch_driver_active_connections < 1
+      for: 1m
+      labels:
+        severity: warning
+      annotations:
+        summary: "No online drivers"
+        description: "No drivers are currently connected via WebSocket."
+
+    - alert: SurgeMultiplierAtCap
+      expr: geodispatch_surge_multiplier > 3.4
+      for: 5m
+      labels:
+        severity: warning
+      annotations:
+        summary: "Surge multiplier at cap (3.5x)"
+        description: "Region {{ $labels.region_id }} surge multiplier has been near 3.5x for 5 minutes."

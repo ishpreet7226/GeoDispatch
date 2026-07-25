@@ -1,0 +1,122 @@
+{
+  "__inputs": [],
+  "__requires": [
+    { "type": "grafana", "id": "grafana", "name": "Grafana", "version": "10.0.0" },
+    { "type": "datasource", "id": "prometheus", "name": "Prometheus", "version": "1.0.0" }
+  ],
+  "annotations": { "list": [] },
+  "description": "GeoDispatch system overview: RPS, error rate, active drivers, matching latency",
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 0,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "type": "gauge",
+      "title": "Total RPS",
+      "gridPos": { "h": 6, "w": 4, "x": 0, "y": 0 },
+      "id": 1,
+      "targets": [{
+        "datasource": { "type": "prometheus", "uid": "${datasource}" },
+        "expr": "sum(rate(geodispatch_http_requests_total[1m]))",
+        "legendFormat": "RPS"
+      }]
+    },
+    {
+      "type": "timeseries",
+      "title": "HTTP Error Rate (5xx)",
+      "gridPos": { "h": 6, "w": 10, "x": 4, "y": 0 },
+      "id": 2,
+      "targets": [{
+        "datasource": { "type": "prometheus", "uid": "${datasource}" },
+        "expr": "rate(geodispatch_http_requests_total{status_code=~\"5..\"}[5m])",
+        "legendFormat": "5xx/s"
+      }]
+    },
+    {
+      "type": "gauge",
+      "title": "Active Drivers (WebSocket)",
+      "gridPos": { "h": 6, "w": 4, "x": 14, "y": 0 },
+      "id": 3,
+      "targets": [{
+        "datasource": { "type": "prometheus", "uid": "${datasource}" },
+        "expr": "geodispatch_driver_active_connections",
+        "legendFormat": "Drivers"
+      }]
+    },
+    {
+      "type": "timeseries",
+      "title": "Matching P99 Latency",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 6 },
+      "id": 4,
+      "targets": [{
+        "datasource": { "type": "prometheus", "uid": "${datasource}" },
+        "expr": "histogram_quantile(0.99, rate(geodispatch_matching_latency_seconds_bucket[5m]))",
+        "legendFormat": "p99"
+      }, {
+        "datasource": { "type": "prometheus", "uid": "${datasource}" },
+        "expr": "histogram_quantile(0.95, rate(geodispatch_matching_latency_seconds_bucket[5m]))",
+        "legendFormat": "p95"
+      }]
+    },
+    {
+      "type": "timeseries",
+      "title": "Match Success vs Failure",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 6 },
+      "id": 5,
+      "targets": [{
+        "datasource": { "type": "prometheus", "uid": "${datasource}" },
+        "expr": "rate(geodispatch_matching_success_total[1m])",
+        "legendFormat": "success/s"
+      }, {
+        "datasource": { "type": "prometheus", "uid": "${datasource}" },
+        "expr": "rate(geodispatch_matching_failure_total[1m])",
+        "legendFormat": "failure/s"
+      }]
+    },
+    {
+      "type": "timeseries",
+      "title": "Surge Multiplier by Region",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 14 },
+      "id": 6,
+      "targets": [{
+        "datasource": { "type": "prometheus", "uid": "${datasource}" },
+        "expr": "geodispatch_surge_multiplier",
+        "legendFormat": "{{region_id}}"
+      }]
+    },
+    {
+      "type": "timeseries",
+      "title": "Kafka Consumer Lag",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 14 },
+      "id": 7,
+      "targets": [{
+        "datasource": { "type": "prometheus", "uid": "${datasource}" },
+        "expr": "geodispatch_kafka_consumer_lag",
+        "legendFormat": "{{group}} / {{topic}}"
+      }]
+    }
+  ],
+  "refresh": "30s",
+  "schemaVersion": 38,
+  "tags": ["geodispatch"],
+  "templating": {
+    "list": [{
+      "current": {},
+      "hide": 0,
+      "includeAll": false,
+      "name": "datasource",
+      "options": [],
+      "query": "prometheus",
+      "refresh": 1,
+      "type": "datasource"
+    }]
+  },
+  "time": { "from": "now-1h", "to": "now" },
+  "timepicker": {},
+  "timezone": "browser",
+  "title": "GeoDispatch — System Overview",
+  "uid": "geodispatch-overview",
+  "version": 1
+}
