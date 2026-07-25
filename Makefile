@@ -1,4 +1,4 @@
-.PHONY: build test vet lint fmt up down logs ps tidy
+.PHONY: build test test-integration vet lint fmt up down logs ps tidy
 
 BACKEND := ./backend
 
@@ -7,6 +7,16 @@ build:
 
 test:
 	cd $(BACKEND) && go test -race -count=1 ./...
+
+# Runs the Kafka event-flow integration tests against docker-compose.test.yml.
+# Requires Docker; brings up Kafka/Postgres/Redis, creates topics, then tears
+# down. Assumes migrations up to 000006 have already been applied to the
+# target Postgres instance.
+test-integration:
+	docker compose -f docker-compose.test.yml up -d
+	KAFKA_CONTAINER=$$(docker compose -f docker-compose.test.yml ps -q kafka) ./scripts/kafka-setup.sh
+	cd $(BACKEND) && go test -tags=integration -count=1 -timeout=120s ./tests/integration/...
+	docker compose -f docker-compose.test.yml down
 
 vet:
 	cd $(BACKEND) && go vet ./...

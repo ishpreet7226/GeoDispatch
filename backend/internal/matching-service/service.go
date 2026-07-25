@@ -7,7 +7,17 @@ import (
 	"log/slog"
 	"strconv"
 	"time"
+
+	"github.com/yourorg/geodispatch/pkg/events"
+	"github.com/yourorg/geodispatch/pkg/kafka"
 )
+
+// EventPublisher publishes a matching-flow event keyed by the given
+// partition key (driver_id or ride_request_id per docs/kafka.md's Topic
+// Reference).
+type EventPublisher interface {
+	Publish(ctx context.Context, key string, env kafka.Envelope) error
+}
 
 // ErrNoDriverAvailable is returned when no driver could be matched after
 // exhausting all retry attempts.
@@ -42,16 +52,39 @@ func DefaultConfig() Config {
 
 // Service implements the FindAndReserveDriver algorithm.
 type Service struct {
-	geo     GeoLockRepository
-	trips   TripClient
-	cfg     Config
-	metrics *Metrics
-	log     *slog.Logger
+	geo       GeoLockRepository
+	trips     TripClient
+	cfg       Config
+	metrics   *Metrics
+	log       *slog.Logger
+	publisher EventPublisher
 }
 
 // NewService constructs a Service.
 func NewService(geo GeoLockRepository, trips TripClient, cfg Config, m *Metrics, log *slog.Logger) *Service {
 	return &Service{geo: geo, trips: trips, cfg: cfg, metrics: m, log: log}
+}
+
+// WithEvents attaches a Kafka publisher used to emit driver.reserved and
+// ride.unmatched events alongside the existing synchronous Trip Service
+// call.
+func (s *Service) WithEvents(p EventPublisher) *Service {
+	s.publisher = p
+	return s
+}
+
+func (s *Service) publishEvent(ctx context.Context, eventType, key string, payload any) {
+	if s.publisher == nil {
+		return
+	}
+	env, err := kafka.NewEnvelope(eventType, "", payload)
+	if err != nil {
+		s.log.Error("build event envelope failed", "event_type", eventType, "error", err)
+		return
+	}
+	if err := s.publisher.Publish(ctx, key, env); err != nil {
+		s.log.Error("publish event failed", "event_type", eventType, "error", err)
+	}
 }
 
 // FindAndReserveDriver searches for the nearest available driver, expanding
@@ -74,6 +107,11 @@ func (s *Service) FindAndReserveDriver(ctx context.Context, req RideRequest) (Ma
 		if errors.Is(err, ErrNoDriverAvailable) {
 			s.metrics.matchFailure.Inc()
 			s.metrics.unmatchedRidesTotal.Inc()
+			s.publishEvent(ctx, events.TopicRideUnmatched, req.RideRequestID, events.RideUnmatchedPayload{
+				RideRequestID: req.RideRequestID,
+				RiderID:       req.RiderID,
+				Reason:        "no driver available",
+			})
 		}
 		return MatchResult{}, err
 	}
@@ -150,6 +188,15 @@ func (s *Service) tryRadius(ctx context.Context, req RideRequest, radiusKm float
 			}
 			return MatchResult{}, false, fmt.Errorf("create trip: %w", err)
 		}
+
+		s.publishEvent(ctx, events.TopicDriverReserved, candidate.DriverID, events.DriverReservedPayload{
+			DriverID:      candidate.DriverID,
+			RideRequestID: req.RideRequestID,
+			RiderID:       req.RiderID,
+			TripID:        trip.ID,
+			DistanceKM:    candidate.DistanceKM,
+			ETASeconds:    EstimateETASeconds(candidate.DistanceKM),
+		})
 
 		return MatchResult{
 			DriverID:   candidate.DriverID,

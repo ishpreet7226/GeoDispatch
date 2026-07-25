@@ -5,12 +5,15 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
 	matching "github.com/yourorg/geodispatch/internal/matching-service"
 	"github.com/yourorg/geodispatch/pkg/config"
+	"github.com/yourorg/geodispatch/pkg/events"
 	"github.com/yourorg/geodispatch/pkg/health"
+	kafkautil "github.com/yourorg/geodispatch/pkg/kafka"
 	"github.com/yourorg/geodispatch/pkg/logger"
 	"github.com/yourorg/geodispatch/pkg/metrics"
 	"github.com/yourorg/geodispatch/pkg/redisclient"
@@ -47,8 +50,16 @@ func main() {
 	matchCfg.CandidateCount = config.GetEnvInt("MATCH_CANDIDATE_COUNT", matchCfg.CandidateCount)
 	matchCfg.LockTTL = time.Duration(config.GetEnvInt("MATCH_LOCK_TTL_SECONDS", int(matchCfg.LockTTL.Seconds()))) * time.Second
 
+	brokers := strings.Split(config.GetEnv("KAFKA_BROKERS", "localhost:9092"), ",")
+	producer := kafkautil.NewMultiProducer(brokers, events.TopicDriverReserved, events.TopicRideUnmatched)
+	defer func() {
+		if err := producer.Close(); err != nil {
+			log.Error("failed to close kafka producer", "error", err)
+		}
+	}()
+
 	geoRepo := matching.NewRedisGeoLockRepository(redisClient)
-	service := matching.NewService(geoRepo, tripClient, matchCfg, matching.NewMetrics(), log)
+	service := matching.NewService(geoRepo, tripClient, matchCfg, matching.NewMetrics(), log).WithEvents(producer)
 	handler := matching.NewHandler(service)
 
 	checker := health.NewChecker()

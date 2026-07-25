@@ -3,13 +3,22 @@ package rider
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/yourorg/geodispatch/pkg/auth"
+	"github.com/yourorg/geodispatch/pkg/events"
+	"github.com/yourorg/geodispatch/pkg/kafka"
 )
+
+// EventPublisher publishes a rider-flow event keyed by the given partition
+// key (rider_id or ride_request_id per docs/kafka.md's Topic Reference).
+type EventPublisher interface {
+	Publish(ctx context.Context, key string, env kafka.Envelope) error
+}
 
 // ErrInvalidRequest is returned when a request fails validation.
 var ErrInvalidRequest = errors.New("invalid request")
@@ -38,15 +47,17 @@ type TokenManager interface {
 
 // Service implements the Rider Service business logic.
 type Service struct {
-	repo     Repository
-	auth     TokenManager
-	rides    RideRequestRepository
-	matching MatchingClient
+	repo      Repository
+	auth      TokenManager
+	rides     RideRequestRepository
+	matching  MatchingClient
+	publisher EventPublisher
+	log       *slog.Logger
 }
 
 // NewService constructs a Service.
 func NewService(repo Repository, tokenManager TokenManager) *Service {
-	return &Service{repo: repo, auth: tokenManager}
+	return &Service{repo: repo, auth: tokenManager, log: slog.Default()}
 }
 
 // WithRides attaches ride request persistence and the Matching Service
@@ -55,6 +66,30 @@ func (s *Service) WithRides(rides RideRequestRepository, matching MatchingClient
 	s.rides = rides
 	s.matching = matching
 	return s
+}
+
+// WithEvents attaches a Kafka publisher used to emit ride.requested and
+// ride.unmatched events alongside the existing synchronous matching call.
+func (s *Service) WithEvents(p EventPublisher, log *slog.Logger) *Service {
+	s.publisher = p
+	if log != nil {
+		s.log = log
+	}
+	return s
+}
+
+func (s *Service) publishEvent(ctx context.Context, eventType, key string, payload any) {
+	if s.publisher == nil {
+		return
+	}
+	env, err := kafka.NewEnvelope(eventType, "", payload)
+	if err != nil {
+		s.log.Error("build event envelope failed", "event_type", eventType, "error", err)
+		return
+	}
+	if err := s.publisher.Publish(ctx, key, env); err != nil {
+		s.log.Error("publish event failed", "event_type", eventType, "error", err)
+	}
 }
 
 // Register hashes the password and creates a new rider account.
@@ -137,6 +172,17 @@ func (s *Service) SubmitRideRequest(ctx context.Context, riderID string, req Sub
 		return RideRequest{}, MatchResponse{}, err
 	}
 
+	s.publishEvent(ctx, events.TopicRideRequested, riderID, events.RideRequestedPayload{
+		RideRequestID:   rr.ID,
+		RiderID:         riderID,
+		PickupLat:       rr.PickupLat,
+		PickupLng:       rr.PickupLng,
+		DropoffLat:      rr.DropoffLat,
+		DropoffLng:      rr.DropoffLng,
+		VehicleType:     rr.VehicleType,
+		SurgeMultiplier: rr.SurgeMultiplier,
+	})
+
 	match, err := s.matching.Match(ctx, MatchRequest{
 		RideRequestID:   rr.ID,
 		RiderID:         riderID,
@@ -156,6 +202,11 @@ func (s *Service) SubmitRideRequest(ctx context.Context, riderID string, req Sub
 
 	if !match.Matched {
 		rr, err = s.rides.UpdateStatus(ctx, rr.ID, "unmatched", nil)
+		s.publishEvent(ctx, events.TopicRideUnmatched, rr.ID, events.RideUnmatchedPayload{
+			RideRequestID: rr.ID,
+			RiderID:       riderID,
+			Reason:        "no driver available",
+		})
 		return rr, match, err
 	}
 

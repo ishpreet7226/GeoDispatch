@@ -3,7 +3,11 @@ package trip
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"time"
+
+	"github.com/yourorg/geodispatch/pkg/events"
+	"github.com/yourorg/geodispatch/pkg/kafka"
 )
 
 // ErrInvalidRequest is returned when a request fails validation.
@@ -20,15 +24,64 @@ var ErrForbidden = errors.New("actor not permitted to perform this transition")
 
 const defaultHistoryLimit = 20
 
+// EventPublisher publishes a trip lifecycle event keyed by trip_id, per
+// docs/kafka.md's Topic Reference.
+type EventPublisher interface {
+	Publish(ctx context.Context, key string, env kafka.Envelope) error
+}
+
 // Service implements Trip Service business logic.
 type Service struct {
-	repo    Repository
-	metrics *Metrics
+	repo      Repository
+	metrics   *Metrics
+	publisher EventPublisher
+	log       *slog.Logger
 }
 
 // NewService constructs a Service.
 func NewService(repo Repository, m *Metrics) *Service {
-	return &Service{repo: repo, metrics: m}
+	return &Service{repo: repo, metrics: m, log: slog.Default()}
+}
+
+// WithEvents attaches a Kafka publisher used to emit trip.* lifecycle
+// events. Without it, Service operates purely via its synchronous REST
+// API, as it does today.
+func (s *Service) WithEvents(p EventPublisher, log *slog.Logger) *Service {
+	s.publisher = p
+	if log != nil {
+		s.log = log
+	}
+	return s
+}
+
+func (s *Service) publishTripEvent(ctx context.Context, eventType string, t Trip) {
+	if s.publisher == nil {
+		return
+	}
+	payload := events.TripPayload{
+		TripID:          t.ID,
+		RideRequestID:   t.RideRequestID,
+		RiderID:         t.RiderID,
+		DriverID:        t.DriverID,
+		Status:          t.Status,
+		PickupLat:       t.PickupLat,
+		PickupLng:       t.PickupLng,
+		DropoffLat:      t.DropoffLat,
+		DropoffLng:      t.DropoffLng,
+		SurgeMultiplier: t.SurgeMultiplier,
+		FinalFare:       t.FinalFare,
+	}
+	if t.CancelReason != nil {
+		payload.CancelReason = *t.CancelReason
+	}
+	env, err := kafka.NewEnvelope(eventType, "", payload)
+	if err != nil {
+		s.log.Error("build trip event envelope failed", "trip_id", t.ID, "event_type", eventType, "error", err)
+		return
+	}
+	if err := s.publisher.Publish(ctx, t.ID, env); err != nil {
+		s.log.Error("publish trip event failed", "trip_id", t.ID, "event_type", eventType, "error", err)
+	}
 }
 
 // CreateTrip creates a trip record for a matched ride request. Called by
@@ -44,6 +97,11 @@ func (s *Service) CreateTrip(ctx context.Context, req CreateTripRequest) (Trip, 
 		return Trip{}, err
 	}
 	s.metrics.tripsCreated.Inc()
+	s.publishTripEvent(ctx, events.TopicTripCreated, t)
+	// The trip is created directly in "accepted" status (the Matching
+	// Service has already reserved the driver), so trip.accepted fires
+	// alongside trip.created rather than from a later transition.
+	s.publishTripEvent(ctx, events.TopicTripAccepted, t)
 	return t, nil
 }
 
@@ -106,6 +164,8 @@ func (s *Service) TransitionStatus(ctx context.Context, tripID, actorID, actorRo
 
 	s.metrics.stateTransitions.WithLabelValues(current.Status, newStatus).Inc()
 	switch newStatus {
+	case "in_progress":
+		s.publishTripEvent(ctx, events.TopicTripStarted, updated)
 	case "completed":
 		s.metrics.tripsCompleted.Inc()
 		if updated.AcceptedAt != nil && updated.CompletedAt != nil {
@@ -114,8 +174,10 @@ func (s *Service) TransitionStatus(ctx context.Context, tripID, actorID, actorRo
 		if updated.FinalFare != nil {
 			s.metrics.fareAmount.Observe(*updated.FinalFare)
 		}
+		s.publishTripEvent(ctx, events.TopicTripCompleted, updated)
 	case "cancelled":
 		s.metrics.tripsCancelled.Inc()
+		s.publishTripEvent(ctx, events.TopicTripCancelled, updated)
 	}
 
 	return updated, nil

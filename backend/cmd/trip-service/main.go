@@ -5,13 +5,16 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
 	trip "github.com/yourorg/geodispatch/internal/trip-service"
 	"github.com/yourorg/geodispatch/pkg/auth"
 	"github.com/yourorg/geodispatch/pkg/config"
+	"github.com/yourorg/geodispatch/pkg/events"
 	"github.com/yourorg/geodispatch/pkg/health"
+	kafkautil "github.com/yourorg/geodispatch/pkg/kafka"
 	"github.com/yourorg/geodispatch/pkg/logger"
 	"github.com/yourorg/geodispatch/pkg/metrics"
 	"github.com/yourorg/geodispatch/pkg/postgres"
@@ -44,8 +47,18 @@ func main() {
 		time.Duration(config.GetEnvInt("JWT_EXPIRY_HOURS", 24))*time.Hour,
 	)
 
+	brokers := strings.Split(config.GetEnv("KAFKA_BROKERS", "localhost:9092"), ",")
+	producer := kafkautil.NewMultiProducer(brokers,
+		events.TopicTripCreated, events.TopicTripAccepted, events.TopicTripStarted,
+		events.TopicTripCompleted, events.TopicTripCancelled)
+	defer func() {
+		if err := producer.Close(); err != nil {
+			log.Error("failed to close kafka producer", "error", err)
+		}
+	}()
+
 	repo := trip.NewPostgresRepository(pool)
-	service := trip.NewService(repo, trip.NewMetrics())
+	service := trip.NewService(repo, trip.NewMetrics()).WithEvents(producer, log)
 	handler := trip.NewHandler(service, tokenManager)
 
 	checker := health.NewChecker()

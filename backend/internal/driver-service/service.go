@@ -3,13 +3,22 @@ package driver
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/yourorg/geodispatch/pkg/auth"
+	"github.com/yourorg/geodispatch/pkg/events"
+	"github.com/yourorg/geodispatch/pkg/kafka"
 )
+
+// EventPublisher publishes a driver-flow event keyed by driver_id, per
+// docs/kafka.md's Topic Reference.
+type EventPublisher interface {
+	Publish(ctx context.Context, key string, env kafka.Envelope) error
+}
 
 // ErrInvalidRequest is returned when a request fails validation.
 var ErrInvalidRequest = errors.New("invalid request")
@@ -35,14 +44,16 @@ type TokenManager interface {
 
 // Service implements the Driver Service business logic.
 type Service struct {
-	repo Repository
-	auth TokenManager
-	geo  GeoRepository
+	repo      Repository
+	auth      TokenManager
+	geo       GeoRepository
+	publisher EventPublisher
+	log       *slog.Logger
 }
 
 // NewService constructs a Service.
 func NewService(repo Repository, tokenManager TokenManager) *Service {
-	return &Service{repo: repo, auth: tokenManager}
+	return &Service{repo: repo, auth: tokenManager, log: slog.Default()}
 }
 
 // WithGeo attaches a GeoRepository for location updates and nearby lookups,
@@ -50,6 +61,31 @@ func NewService(repo Repository, tokenManager TokenManager) *Service {
 func (s *Service) WithGeo(geo GeoRepository) *Service {
 	s.geo = geo
 	return s
+}
+
+// WithEvents attaches a Kafka publisher used to emit driver.location_updated
+// and driver.status_changed events, returning the same Service for
+// chaining.
+func (s *Service) WithEvents(p EventPublisher, log *slog.Logger) *Service {
+	s.publisher = p
+	if log != nil {
+		s.log = log
+	}
+	return s
+}
+
+func (s *Service) publishEvent(ctx context.Context, eventType, key string, payload any) {
+	if s.publisher == nil {
+		return
+	}
+	env, err := kafka.NewEnvelope(eventType, "", payload)
+	if err != nil {
+		s.log.Error("build event envelope failed", "event_type", eventType, "error", err)
+		return
+	}
+	if err := s.publisher.Publish(ctx, key, env); err != nil {
+		s.log.Error("publish event failed", "event_type", eventType, "error", err)
+	}
 }
 
 // Register hashes the password and creates a new driver account.
@@ -110,6 +146,11 @@ func (s *Service) ToggleAvailability(ctx context.Context, driverID, status strin
 		return err
 	}
 
+	s.publishEvent(ctx, events.TopicDriverStatusChanged, driverID, events.DriverStatusChangedPayload{
+		DriverID: driverID,
+		Status:   status,
+	})
+
 	if s.geo == nil {
 		return nil
 	}
@@ -133,6 +174,13 @@ func (s *Service) RecordLocation(ctx context.Context, u LocationUpdate) error {
 	if u.Timestamp.IsZero() {
 		u.Timestamp = time.Now()
 	}
+	s.publishEvent(ctx, events.TopicDriverLocationUpdate, u.DriverID, events.DriverLocationUpdatedPayload{
+		DriverID: u.DriverID,
+		Lat:      u.Lat,
+		Lng:      u.Lng,
+		Heading:  u.Heading,
+		SpeedKMH: u.SpeedKMH,
+	})
 	return s.geo.UpdateLocation(ctx, u)
 }
 
