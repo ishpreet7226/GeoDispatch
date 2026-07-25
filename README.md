@@ -135,19 +135,49 @@ GeoDispatch/
 
 | # | Milestone | Status |
 |---|---|---|
-| 0 | [Project Setup](docs/milestones/01-project-setup.md) | ⬜ |
-| 1 | [Driver Service](docs/milestones/02-driver-service.md) | ⬜ |
-| 2 | [Rider Service](docs/milestones/03-rider-service.md) | ⬜ |
-| 3 | [API Gateway](docs/milestones/04-api-gateway.md) | ⬜ |
-| 4 | [Redis GEO](docs/milestones/05-redis-geo.md) | ⬜ |
-| 5 | [Matching Service](docs/milestones/06-matching.md) | ⬜ |
-| 6 | [Trip Service](docs/milestones/07-trip-service.md) | ⬜ |
-| 7 | [Kafka](docs/milestones/08-kafka.md) | ⬜ |
-| 8 | [Pricing Service](docs/milestones/09-pricing.md) | ⬜ |
-| 9 | [Notifications](docs/milestones/10-notifications.md) | ⬜ |
-| 10 | [Observability](docs/milestones/11-observability.md) | ⬜ |
-| 11 | [Load Testing](docs/milestones/12-load-testing.md) | ⬜ |
-| 12 | [Deployment Polish](docs/milestones/13-deployment.md) | ⬜ |
+| 0 | Project Setup | ✅ |
+| 1 | Driver Service | ✅ |
+| 2 | Rider Service | ✅ |
+| 3 | API Gateway | ✅ |
+| 4 | Redis GEO | ✅ |
+| 5 | Matching Service | ✅ |
+| 6 | Trip Service | ✅ |
+| 7 | Kafka Event Bus + Analytics | ✅ |
+| 8 | Pricing Service + Surge Engine | ✅ |
+| 9 | Observability (Prometheus, Grafana, Alerts) | ✅ |
+| 10 | Load Testing (k6 benchmarks) | ✅ |
+| 11 | Production Readiness + Deployment Polish | ✅ |
+
+---
+
+## Running Benchmarks
+
+```bash
+# Install k6
+brew install k6
+
+# Run the smoke test (CI-friendly, ~30 seconds)
+k6 run benchmarks/smoke.js
+
+# Run the full benchmark suite and save JSON results
+./scripts/benchmark.sh
+
+# Individual scenarios
+k6 run benchmarks/driver_location_flood.js    # 1,000 VUs, 5 min
+k6 run benchmarks/ride_request_burst.js       # 200 VUs, 3 min
+k6 run benchmarks/concurrent_matching.js      # 200 VUs, 2 min
+k6 run benchmarks/pricing_throughput.js       # 200 VUs, 1 min
+```
+
+---
+
+## Observability Stack
+
+| Tool | URL | Purpose |
+|---|---|---|
+| Grafana | http://localhost:3000 (admin/admin) | Dashboards: System Overview, Surge Pricing |
+| Prometheus | http://localhost:9090 | Metrics scraping and alerting |
+| Jaeger | http://localhost:16686 | Distributed trace visualization |
 
 ---
 

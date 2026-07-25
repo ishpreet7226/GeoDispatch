@@ -1,0 +1,25 @@
+# deployments/docker/Dockerfile.pricing-service
+# Multi-stage build per docs/deployment.md "Dockerfile (Multi-Stage Build)"
+
+# Stage 1: Build
+FROM golang:1.23-alpine AS builder
+WORKDIR /app
+
+COPY go.mod go.sum ./
+RUN go mod download
+
+COPY . .
+
+RUN CGO_ENABLED=0 GOOS=linux go build \
+    -ldflags="-s -w" \
+    -o /pricing-service \
+    ./cmd/pricing-service
+
+# Stage 2: Runtime — minimal distroless image (~15-20 MB)
+FROM gcr.io/distroless/static:nonroot
+COPY --from=builder /pricing-service /pricing-service
+
+USER nonroot:nonroot
+EXPOSE 8084
+
+ENTRYPOINT ["/pricing-service"]
