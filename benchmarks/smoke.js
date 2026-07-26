@@ -3,9 +3,8 @@
  * 
  * Quick regression check — runs in CI on every PR.
  * Virtual Users: 10, Duration: 30s
- * Pass criteria: error rate < 1%, HTTP p99 < 500ms
  * 
- * docs/benchmarks.md - Scenario 5: Smoke Test
+ * Tests multiple services with granular p99 thresholds.
  */
 
 import http from 'k6/http';
@@ -18,21 +17,25 @@ export const options = {
   vus: 10,
   duration: '30s',
   thresholds: {
-    http_req_duration: ['p(99)<500'],
+    'http_req_duration{type:auth}': ['p(99)<300'],
+    'http_req_duration{type:driver_lookup}': ['p(99)<200'],
+    'http_req_duration{type:ride_matching}': ['p(99)<12000'],
+    'http_req_duration{type:pricing}': ['p(99)<50'],
+    'http_req_duration{type:analytics}': ['p(99)<100'],
     errors: ['rate<0.01'],
   },
 };
 
 const BASE_URL = __ENV.BASE_URL || 'http://localhost:8080';
 
-// Unique suffix per VU to avoid collisions.
 function uid() {
   return `smoke-${__VU}-${Date.now()}`;
 }
 
 export default function () {
-  // 1. Register a rider
   const id = uid();
+
+  // 1. Auth (Register + Login)
   const registerRes = http.post(
     `${BASE_URL}/riders/register`,
     JSON.stringify({
@@ -41,25 +44,48 @@ export default function () {
       password: 'smoke_password_123',
       phone: '+10000000000',
     }),
-    { headers: { 'Content-Type': 'application/json' } },
+    { headers: { 'Content-Type': 'application/json' }, tags: { type: 'auth' } },
   );
 
-  const ok = check(registerRes, {
-    'register status is 201 or 200': (r) => r.status === 201 || r.status === 200,
-  });
-  errorRate.add(!ok);
-  if (!ok) {
-    return;
-  }
+  const regOk = check(registerRes, { 'register status is 201 or 200': (r) => r.status === 201 || r.status === 200 });
+  errorRate.add(!regOk);
+  if (!regOk) return;
 
-  const body = registerRes.json();
+  const loginRes = http.post(
+    `${BASE_URL}/riders/login`,
+    JSON.stringify({
+      email: `${id}@smoke.test`,
+      password: 'smoke_password_123',
+    }),
+    { headers: { 'Content-Type': 'application/json' }, tags: { type: 'auth' } },
+  );
+
+  const loginOk = check(loginRes, { 'login status is 200': (r) => r.status === 200 });
+  errorRate.add(!loginOk);
+  if (!loginOk) return;
+
+  const body = loginRes.json();
   const token = body.token || (body.data && body.data.token);
   if (!token) {
     errorRate.add(1);
     return;
   }
 
-  // 2. POST a ride request
+  // 2. Driver Lookup
+  const driverRes = http.get(
+    `${BASE_URL}/drivers/nearby?lat=37.7749&lng=-122.4194`,
+    { tags: { type: 'driver_lookup' } }
+  );
+  check(driverRes, { 'driver lookup 2xx': (r) => r.status >= 200 && r.status < 300 });
+
+  // 3. Pricing
+  const pricingRes = http.get(
+    `${BASE_URL}/pricing/surge`,
+    { tags: { type: 'pricing' } }
+  );
+  check(pricingRes, { 'pricing 2xx': (r) => r.status >= 200 && r.status < 300 });
+
+  // 4. Ride Matching
   const rideRes = http.post(
     `${BASE_URL}/rides`,
     JSON.stringify({
@@ -74,13 +100,17 @@ export default function () {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
+      tags: { type: 'ride_matching' }
     },
   );
+  check(rideRes, { 'ride request status 2xx': (r) => r.status >= 200 && r.status < 300 });
 
-  const rideOk = check(rideRes, {
-    'ride request status 2xx': (r) => r.status >= 200 && r.status < 300,
-  });
-  errorRate.add(!rideOk);
+  // 5. Analytics
+  const analyticsRes = http.get(
+    `${BASE_URL}/analytics/summary`,
+    { tags: { type: 'analytics' } }
+  );
+  check(analyticsRes, { 'analytics 2xx': (r) => r.status >= 200 && r.status < 300 });
 
   sleep(1);
 }

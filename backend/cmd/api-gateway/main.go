@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"net/http"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"os/signal"
 	"syscall"
@@ -29,6 +31,24 @@ func main() {
 	mux.HandleFunc("/healthz", checker.LivenessHandler())
 	mux.HandleFunc("/readyz", checker.ReadinessHandler())
 	mux.Handle("/metrics", metrics.Handler())
+
+	// Initialize Reverse Proxies
+	riderURL, _ := url.Parse(config.GetEnv("RIDER_SERVICE_URL", "http://rider-service:8082"))
+	driverURL, _ := url.Parse(config.GetEnv("DRIVER_SERVICE_URL", "http://driver-service:8081"))
+	tripURL, _ := url.Parse(config.GetEnv("TRIP_SERVICE_URL", "http://trip-service:8085"))
+	pricingURL, _ := url.Parse(config.GetEnv("PRICING_SERVICE_URL", "http://pricing-service:8084"))
+	analyticsURL, _ := url.Parse(config.GetEnv("ANALYTICS_SERVICE_URL", "http://analytics-service:8087"))
+	notificationURL, _ := url.Parse(config.GetEnv("NOTIFICATION_SERVICE_URL", "http://notification-service:8086"))
+
+	mux.Handle("/riders/", httputil.NewSingleHostReverseProxy(riderURL))
+	mux.Handle("/rides", httputil.NewSingleHostReverseProxy(riderURL))
+	mux.Handle("/rides/", httputil.NewSingleHostReverseProxy(riderURL))
+	
+	mux.Handle("/drivers/", httputil.NewSingleHostReverseProxy(driverURL))
+	mux.Handle("/trips/", httputil.NewSingleHostReverseProxy(tripURL))
+	mux.Handle("/pricing/", httputil.NewSingleHostReverseProxy(pricingURL))
+	mux.Handle("/analytics/", httputil.NewSingleHostReverseProxy(analyticsURL))
+	mux.Handle("/ws/", httputil.NewSingleHostReverseProxy(notificationURL))
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
