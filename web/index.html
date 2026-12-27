@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en-IN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#073e36" />
+    <title>GeoDispatch · Chandigarh rides</title>
+    <link rel="icon" href="/mark.svg" type="image/svg+xml" />
+    <link rel="preload" as="font" type="font/woff2" href="/plex-600.woff2" crossorigin />
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/main.js"></script>
+  </head>
+  <body>
+    <header>
+      <button class="brand" data-action="home">
+        <img src="/mark.svg" alt="" width="36" height="36" />GeoDispatch
+      </button>
+      <nav aria-label="Main">
+        <button data-action="rider" aria-pressed="true"><i data-icon="car"></i>Ride</button
+        ><button data-action="driver"><i data-icon="wheel"></i>Drive</button
+        ><button data-action="history"><i data-icon="clock"></i>Activity</button>
+      </nav>
+      <div id="account"></div>
+    </header>
+    <main>
+      <section id="map" aria-label="Schematic Chandigarh map">
+        <div id="canvas"></div>
+        <div class="city"><i data-icon="pin"></i>Chandigarh</div>
+        <div class="map-tools">
+          <button data-action="fit" title="Fit route" aria-label="Fit route">
+            <i data-icon="fit"></i>
+          </button>
+          <button data-action="zoom-in" aria-label="Zoom in"><i data-icon="plus"></i></button>
+          <button data-action="zoom-out" aria-label="Zoom out"><i data-icon="minus"></i></button>
+        </div>
+        <div id="summary"></div>
+        <div class="attribution">Schematic map · Estimated routes</div>
+      </section>
+      <section id="panel" aria-label="Ride controls" aria-live="polite"><p>Loading rides…</p></section>
+    </main>
+    <div id="notice" role="status" hidden></div>
+    <dialog id="modal"></dialog>
+    <noscript>Enable JavaScript to use GeoDispatch.</noscript>
+  </body>
+</html>
