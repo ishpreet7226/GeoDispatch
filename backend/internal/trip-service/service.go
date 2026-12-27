@@ -199,7 +199,7 @@ func (s *Service) computeFinalFare(t Trip) float64 {
 // that transitions requiring the driver's role are only performed by the
 // trip's driver (per the Actor column in docs/trip-service.md).
 func authorizeTransition(t Trip, actorID, actorRole, newStatus string) error {
-	if actorID != t.RiderID && actorID != t.DriverID {
+	if !(actorRole == "rider" && actorID == t.RiderID || actorRole == "driver" && actorID == t.DriverID) {
 		return ErrForbidden
 	}
 	switch newStatus {

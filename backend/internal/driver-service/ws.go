@@ -207,10 +207,8 @@ func (c *Client) readPump() {
 }
 
 func (c *Client) handleLocation(msg wsInbound) {
+	// Client clocks may be skewed. Availability uses server receipt time.
 	ts := time.Now()
-	if parsed, err := time.Parse(time.RFC3339, msg.Timestamp); err == nil {
-		ts = parsed
-	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()

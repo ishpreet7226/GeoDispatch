@@ -208,7 +208,7 @@ func (h *Handler) withAuth(next http.HandlerFunc) http.HandlerFunc {
 		}
 
 		claims, err := h.service.auth.ValidateToken(parts[1])
-		if err != nil {
+		if err != nil || claims == nil || claims.Role != "rider" {
 			writeError(w, http.StatusUnauthorized, "unauthorized", "invalid or expired token")
 			return
 		}

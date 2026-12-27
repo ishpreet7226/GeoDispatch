@@ -66,6 +66,23 @@ func TestTryReserve_PreventsDoubleBooking(t *testing.T) {
 	}
 }
 
+func TestReleaseCannotDeleteNewerReservation(t *testing.T) {
+	repo, client := newTestRepo(t)
+	ctx := context.Background()
+	if ok, err := repo.TryReserve(ctx, "a", "new", time.Minute); err != nil || !ok {
+		t.Fatal("reserve new request", err)
+	}
+	if err := repo.MarkReserved(ctx, "a", "new"); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.ReleaseReservation(ctx, "a", "old"); err != nil {
+		t.Fatal(err)
+	}
+	if client.Get(ctx, driverLockKey("a")).Val() != "new" || client.HGet(ctx, driverHashKey("a"), "status").Val() != "reserved" {
+		t.Fatal("old request released a new reservation")
+	}
+}
+
 func TestReleaseReservation_ReturnsDriverToPool(t *testing.T) {
 	repo, client := newTestRepo(t)
 	ctx := context.Background()
@@ -77,7 +94,7 @@ func TestReleaseReservation_ReturnsDriverToPool(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := repo.ReleaseReservation(ctx, "driver-1"); err != nil {
+	if err := repo.ReleaseReservation(ctx, "driver-1", "ride-1"); err != nil {
 		t.Fatalf("ReleaseReservation: %v", err)
 	}
 

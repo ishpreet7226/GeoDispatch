@@ -157,6 +157,9 @@ func (s *Service) tryRadius(ctx context.Context, req RideRequest, radiusKm float
 	}
 
 	for _, candidate := range candidates {
+		if req.VehicleType != "" && candidate.Vehicle != "" && req.VehicleType != candidate.Vehicle {
+			continue
+		}
 		acquired, err := s.geo.TryReserve(ctx, candidate.DriverID, req.RideRequestID, s.cfg.LockTTL)
 		if err != nil {
 			s.log.Error("lock acquisition error", "driver_id", candidate.DriverID, "error", err)
@@ -170,6 +173,7 @@ func (s *Service) tryRadius(ctx context.Context, req RideRequest, radiusKm float
 
 		if err := s.geo.MarkReserved(ctx, candidate.DriverID, req.RideRequestID); err != nil {
 			s.log.Error("mark reserved failed", "driver_id", candidate.DriverID, "error", err)
+			continue
 		}
 
 		trip, err := s.trips.CreateTrip(ctx, CreateTripRequest{
@@ -183,7 +187,7 @@ func (s *Service) tryRadius(ctx context.Context, req RideRequest, radiusKm float
 			SurgeMultiplier: req.SurgeMultiplier,
 		})
 		if err != nil {
-			if releaseErr := s.geo.ReleaseReservation(ctx, candidate.DriverID); releaseErr != nil {
+			if releaseErr := s.geo.ReleaseReservation(ctx, candidate.DriverID, req.RideRequestID); releaseErr != nil {
 				s.log.Error("release reservation failed", "driver_id", candidate.DriverID, "error", releaseErr)
 			}
 			return MatchResult{}, false, fmt.Errorf("create trip: %w", err)

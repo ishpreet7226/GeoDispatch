@@ -69,6 +69,13 @@ func main() {
 
 	repo := driver.NewPostgresRepository(pool)
 	geoRepo := driver.NewRedisGeoRepository(redisClient)
+	geoRepo.ReservationActive = func(ctx context.Context, requestID string) (bool, error) {
+		var active bool
+		err := pool.QueryRow(ctx, `SELECT EXISTS (
+			SELECT 1 FROM ride_requests WHERE id=$1 AND
+			  (status='matched' OR (status='pending' AND (expires_at IS NULL OR expires_at>NOW()))))`, requestID).Scan(&active)
+		return active, err
+	}
 	service := driver.NewService(repo, tokenManager).WithGeo(geoRepo).WithEvents(producer, log)
 	handler := driver.NewHandler(service)
 	hub := driver.NewHub(driver.NewWSMetrics())

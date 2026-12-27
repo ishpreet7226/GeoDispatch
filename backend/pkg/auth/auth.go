@@ -56,15 +56,15 @@ func (m *Manager) GenerateToken(userID, role string) (string, time.Time, error) 
 func (m *Manager) ValidateToken(tokenString string) (*Claims, error) {
 	claims := &Claims{}
 	token, err := jwt.ParseWithClaims(tokenString, claims, func(t *jwt.Token) (interface{}, error) {
-		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
+		if t.Method != jwt.SigningMethodHS256 {
 			return nil, ErrInvalidToken
 		}
 		return m.secret, nil
-	})
+	}, jwt.WithExpirationRequired())
 	if err != nil {
 		return nil, ErrInvalidToken
 	}
-	if !token.Valid {
+	if !token.Valid || claims.UserID == "" || (claims.Role != "driver" && claims.Role != "rider") {
 		return nil, ErrInvalidToken
 	}
 	return claims, nil

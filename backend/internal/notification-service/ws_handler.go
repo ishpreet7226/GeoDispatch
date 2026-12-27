@@ -50,7 +50,7 @@ func (h *WSHandler) handleUpgrade(w http.ResponseWriter, r *http.Request) {
 	}
 
 	claims, err := h.auth.ValidateToken(parts[1])
-	if err != nil {
+	if err != nil || claims == nil || r.URL.Path != "/ws/"+claims.Role {
 		http.Error(w, "invalid or expired token", http.StatusUnauthorized)
 		return
 	}

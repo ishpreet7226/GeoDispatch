@@ -202,11 +202,7 @@ func (s *Service) SubmitRideRequest(ctx context.Context, riderID string, req Sub
 
 	if !match.Matched {
 		rr, err = s.rides.UpdateStatus(ctx, rr.ID, "unmatched", nil)
-		s.publishEvent(ctx, events.TopicRideUnmatched, rr.ID, events.RideUnmatchedPayload{
-			RideRequestID: rr.ID,
-			RiderID:       riderID,
-			Reason:        "no driver available",
-		})
+		// Matching already emits ride.unmatched. Publishing twice inflates demand metrics.
 		return rr, match, err
 	}
 

@@ -31,7 +31,7 @@ type GeoLockRepository interface {
 	MarkReserved(ctx context.Context, driverID, tripID string) error
 	// ReleaseReservation returns a driver to the online pool and clears its
 	// lock, used to roll back a reservation when trip creation fails.
-	ReleaseReservation(ctx context.Context, driverID string) error
+	ReleaseReservation(ctx context.Context, driverID, rideRequestID string) error
 }
 
 // RedisGeoLockRepository implements GeoLockRepository using Redis GEO
@@ -74,14 +74,14 @@ func (r *RedisGeoLockRepository) FindCandidates(ctx context.Context, lat, lng, r
 			// Hash expired (heartbeat timed out) — implicitly offline.
 			continue
 		}
-		if meta["status"] != "online" {
+		if meta["status"] != "online" || meta["trip_id"] != "" {
 			continue
 		}
 		lastSeen, err := strconv.ParseInt(meta["last_seen"], 10, 64)
 		if err != nil || now.Sub(time.Unix(lastSeen, 0)) > staleHeartbeatWindow {
 			continue
 		}
-		candidates = append(candidates, Candidate{DriverID: loc.Name, DistanceKM: loc.Dist})
+		candidates = append(candidates, Candidate{DriverID: loc.Name, DistanceKM: loc.Dist, Vehicle: meta["vehicle"]})
 	}
 	return candidates, nil
 }
@@ -98,8 +98,18 @@ func (r *RedisGeoLockRepository) TryReserve(ctx context.Context, driverID, rideR
 
 // MarkReserved records the reservation on the driver's metadata hash.
 func (r *RedisGeoLockRepository) MarkReserved(ctx context.Context, driverID, tripID string) error {
-	if err := r.client.HSet(ctx, driverHashKey(driverID), "status", "reserved", "trip_id", tripID).Err(); err != nil {
-		return fmt.Errorf("hset reserved: %w", err)
+	const reserve = `
+		if redis.call('get',KEYS[1]) ~= ARGV[1] then return 0 end
+		local status = redis.call('hget',KEYS[2],'status')
+		if status and status ~= 'online' then return 0 end
+		redis.call('hset',KEYS[2],'status','reserved','trip_id',ARGV[1])
+		return 1`
+	ok, err := r.client.Eval(ctx, reserve, []string{driverLockKey(driverID), driverHashKey(driverID)}, tripID).Int()
+	if err != nil {
+		return fmt.Errorf("reserve: %w", err)
+	}
+	if ok != 1 {
+		return fmt.Errorf("reservation expired or driver unavailable")
 	}
 	return nil
 }
@@ -107,14 +117,14 @@ func (r *RedisGeoLockRepository) MarkReserved(ctx context.Context, driverID, tri
 // ReleaseReservation returns a driver to the online pool and deletes its
 // lock immediately, rather than waiting out the lock TTL, so a downstream
 // failure (e.g. trip creation) does not needlessly strand the driver.
-func (r *RedisGeoLockRepository) ReleaseReservation(ctx context.Context, driverID string) error {
-	if err := r.client.HSet(ctx, driverHashKey(driverID), "status", "online", "trip_id", "").Err(); err != nil {
-		return fmt.Errorf("hset release: %w", err)
-	}
-	if err := r.client.Del(ctx, driverLockKey(driverID)).Err(); err != nil {
-		return fmt.Errorf("del lock: %w", err)
-	}
-	return nil
+func (r *RedisGeoLockRepository) ReleaseReservation(ctx context.Context, driverID, rideRequestID string) error {
+	const release = `
+		if redis.call('get',KEYS[1]) ~= ARGV[1] then return 0 end
+		if redis.call('hget',KEYS[2],'trip_id') == ARGV[1] then
+			redis.call('hset',KEYS[2],'status','online','trip_id','')
+		end
+		return redis.call('del',KEYS[1])`
+	return r.client.Eval(ctx, release, []string{driverLockKey(driverID), driverHashKey(driverID)}, rideRequestID).Err()
 }
 
 func driverHashKey(driverID string) string {

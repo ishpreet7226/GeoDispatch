@@ -43,12 +43,17 @@ func main() {
 	mux.Handle("/riders/", httputil.NewSingleHostReverseProxy(riderURL))
 	mux.Handle("/rides", httputil.NewSingleHostReverseProxy(riderURL))
 	mux.Handle("/rides/", httputil.NewSingleHostReverseProxy(riderURL))
-	
+
+	// The location index is internal. Do not proxy precise driver coordinates.
+	mux.Handle("/drivers/nearby", http.NotFoundHandler())
 	mux.Handle("/drivers/", httputil.NewSingleHostReverseProxy(driverURL))
 	mux.Handle("/trips/", httputil.NewSingleHostReverseProxy(tripURL))
 	mux.Handle("/pricing/", httputil.NewSingleHostReverseProxy(pricingURL))
 	mux.Handle("/analytics/", httputil.NewSingleHostReverseProxy(analyticsURL))
-	mux.Handle("/ws/", httputil.NewSingleHostReverseProxy(notificationURL))
+	mux.Handle("/ws/driver", httputil.NewSingleHostReverseProxy(driverURL))
+	mux.Handle("/ws/rider", httputil.NewSingleHostReverseProxy(notificationURL))
+	notifications := httputil.NewSingleHostReverseProxy(notificationURL)
+	mux.Handle("/notifications/ws/driver", http.StripPrefix("/notifications", notifications))
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,

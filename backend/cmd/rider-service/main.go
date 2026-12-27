@@ -51,7 +51,7 @@ func main() {
 	matchingClient := rider.NewHTTPMatchingClient(matchingServiceURL, 30*time.Second)
 
 	brokers := strings.Split(config.GetEnv("KAFKA_BROKERS", "localhost:9092"), ",")
-	producer := kafkautil.NewMultiProducer(brokers, events.TopicRideRequested, events.TopicRideUnmatched)
+	producer := kafkautil.NewMultiProducer(brokers, events.TopicRideRequested)
 	defer func() {
 		if err := producer.Close(); err != nil {
 			log.Error("failed to close kafka producer", "error", err)

@@ -49,6 +49,8 @@ type GeoRepository interface {
 // hashes, per docs/redis.md.
 type RedisGeoRepository struct {
 	client *redis.Client
+	// A request id in Redis is a hint. PostgreSQL decides when it can be released.
+	ReservationActive func(context.Context, string) (bool, error)
 }
 
 // NewRedisGeoRepository returns a RedisGeoRepository backed by the given
@@ -69,7 +71,6 @@ func (r *RedisGeoRepository) UpdateLocation(ctx context.Context, u LocationUpdat
 
 	key := hashKey(u.DriverID)
 	fields := map[string]any{
-		"status":    "online",
 		"lat":       strconv.FormatFloat(u.Lat, 'f', -1, 64),
 		"lng":       strconv.FormatFloat(u.Lng, 'f', -1, 64),
 		"last_seen": strconv.FormatInt(u.Timestamp.Unix(), 10),
@@ -80,10 +81,36 @@ func (r *RedisGeoRepository) UpdateLocation(ctx context.Context, u LocationUpdat
 	if err := r.client.HSet(ctx, key, fields).Err(); err != nil {
 		return fmt.Errorf("hset: %w", err)
 	}
+	if err := r.client.HSetNX(ctx, key, "status", "online").Err(); err != nil {
+		return fmt.Errorf("initialize status: %w", err)
+	}
 	if err := r.client.Expire(ctx, key, driverHashTTL).Err(); err != nil {
 		return fmt.Errorf("expire: %w", err)
 	}
-	return nil
+	if r.ReservationActive == nil {
+		return nil
+	}
+	requestID, err := r.client.HGet(ctx, key, "trip_id").Result()
+	if err == redis.Nil || (err == nil && requestID == "") {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	active, err := r.ReservationActive(ctx, requestID)
+	if err != nil || active {
+		return err
+	}
+	// Compare the owner again in Redis so a late heartbeat cannot clear a newer booking.
+	const clear = `
+		if redis.call('hget',KEYS[1],'trip_id') ~= ARGV[1] then return 0 end
+		redis.call('hdel',KEYS[1],'trip_id')
+		if redis.call('hget',KEYS[1],'status') == 'reserved' then
+			redis.call('hset',KEYS[1],'status','online')
+		end
+		if redis.call('get',KEYS[2]) == ARGV[1] then redis.call('del',KEYS[2]) end
+		return 1`
+	return r.client.Eval(ctx, clear, []string{key, key + ":lock"}, requestID).Err()
 }
 
 // SetStatus updates only the status field of a driver's metadata hash.

@@ -48,7 +48,7 @@ func (f *fakeGeo) MarkReserved(_ context.Context, driverID, tripID string) error
 	return nil
 }
 
-func (f *fakeGeo) ReleaseReservation(_ context.Context, driverID string) error {
+func (f *fakeGeo) ReleaseReservation(_ context.Context, driverID, _ string) error {
 	delete(f.locked, driverID)
 	delete(f.reserved, driverID)
 	return nil

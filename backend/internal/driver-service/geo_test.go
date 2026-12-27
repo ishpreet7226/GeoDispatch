@@ -49,6 +49,28 @@ func TestUpdateLocation_SetsGeoAndHash(t *testing.T) {
 	}
 }
 
+func TestHeartbeatRespectsTripUntilTerminal(t *testing.T) {
+	repo := newTestGeoRepo(t)
+	ctx := context.Background()
+	u := LocationUpdate{DriverID: "a", Timestamp: time.Now()}
+	if err := repo.client.HSet(ctx, "driver:a", "status", "reserved", "trip_id", "request").Err(); err != nil {
+		t.Fatal(err)
+	}
+	active := true
+	repo.ReservationActive = func(_ context.Context, id string) (bool, error) {
+		return active && id == "request", nil
+	}
+	for _, want := range []string{"reserved", "online"} {
+		if err := repo.UpdateLocation(ctx, u); err != nil {
+			t.Fatal(err)
+		}
+		if got := repo.client.HGet(ctx, "driver:a", "status").Val(); got != want {
+			t.Fatalf("got %q, expected %q", got, want)
+		}
+		active = false
+	}
+}
+
 func TestNearby_ReturnsOnlineDriversWithinRadius(t *testing.T) {
 	repo := newTestGeoRepo(t)
 	ctx := context.Background()

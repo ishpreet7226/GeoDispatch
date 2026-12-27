@@ -42,7 +42,7 @@ func (h *WSHandler) handleUpgrade(w http.ResponseWriter, r *http.Request) {
 	}
 
 	claims, err := h.service.auth.ValidateToken(parts[1])
-	if err != nil {
+	if err != nil || claims == nil || claims.Role != "driver" {
 		writeError(w, http.StatusUnauthorized, "unauthorized", "invalid or expired token")
 		return
 	}

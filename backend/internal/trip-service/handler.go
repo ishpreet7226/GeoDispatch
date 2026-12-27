@@ -91,7 +91,8 @@ func (h *Handler) handleGet(w http.ResponseWriter, r *http.Request) {
 	}
 
 	userID, _ := r.Context().Value(userIDContextKey).(string)
-	if userID != t.RiderID && userID != t.DriverID {
+	role, _ := r.Context().Value(userRoleContextKey).(string)
+	if !(role == "rider" && userID == t.RiderID || role == "driver" && userID == t.DriverID) {
 		writeError(w, http.StatusNotFound, "not_found", "trip not found")
 		return
 	}
@@ -142,7 +143,7 @@ func (h *Handler) handleHistory(w http.ResponseWriter, r *http.Request) {
 	limit := 20
 	if v := r.URL.Query().Get("limit"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {
-			limit = n
+			limit = min(n, 100)
 		}
 	}
 	offset := 0

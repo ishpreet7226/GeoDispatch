@@ -17,6 +17,7 @@ type RideRequest struct {
 
 // Candidate is a driver returned by a geospatial search, nearest first.
 type Candidate struct {
+	Vehicle    string
 	DriverID   string
 	DistanceKM float64
 }
