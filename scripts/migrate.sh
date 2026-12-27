@@ -22,7 +22,6 @@ fi
 
 echo "Running: migrate $COMMAND"
 echo "Migrations: $MIGRATIONS_DIR"
-echo "Database:   $POSTGRES_URL"
 echo ""
 
 migrate \

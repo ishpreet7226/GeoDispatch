@@ -2,13 +2,20 @@
 # Creates all Kafka topics (and their DLQs) documented in docs/kafka.md.
 set -euo pipefail
 
-BROKER="${KAFKA_BROKER:-localhost:29092}"
+BROKER="${KAFKA_BROKER:-localhost:9092}"
 CONTAINER="${KAFKA_CONTAINER:-geodispatch-kafka}"
+
+topics() {
+  if [[ "${KAFKA_LOCAL_CLI:-0}" == "1" ]]; then
+    kafka-topics --bootstrap-server "$BROKER" "$@"
+  else
+    docker exec "$CONTAINER" kafka-topics --bootstrap-server "$BROKER" "$@"
+  fi
+}
 
 create_topic() {
   local name="$1" partitions="$2" retention_ms="$3"
-  docker exec "$CONTAINER" kafka-topics \
-    --bootstrap-server localhost:9092 \
+  topics \
     --create --if-not-exists \
     --topic "$name" \
     --partitions "$partitions" \
@@ -37,4 +44,4 @@ create_topic "driver.reserved.dlq"   4 "$WEEK"
 create_topic "trip.created.dlq"      4 "$WEEK"
 
 echo "All topics created."
-docker exec "$CONTAINER" kafka-topics --bootstrap-server localhost:9092 --list
+topics --list

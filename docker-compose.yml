@@ -1,5 +1,23 @@
+# Local distributed profile. Render uses the root render.yaml instead.
+x-app-env: &app-env
+  POSTGRES_URL: postgres://geodispatch:${POSTGRES_PASSWORD:-geodispatch}@postgres:5432/geodispatch?sslmode=disable
+  PG_POOL_MAX: "10"
+  REDIS_ADDR: redis:6379
+  KAFKA_BROKERS: kafka:9092
+  MATCHING_SERVICE_URL: http://matching-service:8083
+  TRIP_SERVICE_URL: http://trip-service:8085
+  JWT_SECRET: ${JWT_SECRET:-local-compose-only}
+
+x-ready: &ready
+  migrate:
+    condition: service_completed_successfully
+  kafka-init:
+    condition: service_completed_successfully
+  redis:
+    condition: service_healthy
+
 services:
-  # ── Infrastructure ─────────────────────────────────────────────────────────
+  # Infrastructure
   postgres:
     image: postgres:16-alpine
     container_name: geodispatch-postgres
@@ -8,7 +26,7 @@ services:
       POSTGRES_USER: geodispatch
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-geodispatch}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -22,7 +40,7 @@ services:
     container_name: geodispatch-redis
     command: ["redis-server", "--maxmemory", "512mb", "--maxmemory-policy", "allkeys-lru"]
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -57,8 +75,8 @@ services:
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
     ports:
-      - "9092:9092"
-      - "29092:29092"
+      - "127.0.0.1:9092:9092"
+      - "127.0.0.1:29092:29092"
     healthcheck:
       test: ["CMD-SHELL", "kafka-topics --bootstrap-server localhost:9092 --list"]
       interval: 10s
@@ -72,16 +90,37 @@ services:
     environment:
       COLLECTOR_OTLP_ENABLED: "true"
     ports:
-      - "16686:16686"   # Jaeger UI
-      - "4317:4317"     # OTLP gRPC
-      - "4318:4318"     # OTLP HTTP
+      - "127.0.0.1:16686:16686"   # Jaeger UI
+      - "127.0.0.1:4317:4317"     # OTLP gRPC
+      - "127.0.0.1:4318:4318"     # OTLP HTTP
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:16686/ || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 5
 
-  # ── Services ───────────────────────────────────────────────────────────────
+  # Services
+  migrate:
+    image: migrate/migrate:v4.18.3
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./migrations:/migrations:ro
+    command: ["-path", "/migrations", "-database", "postgres://geodispatch:${POSTGRES_PASSWORD:-geodispatch}@postgres:5432/geodispatch?sslmode=disable", "up"]
+
+  kafka-init:
+    image: confluentinc/cp-kafka:7.5.0
+    depends_on:
+      kafka:
+        condition: service_healthy
+    volumes:
+      - ./scripts/kafka-setup.sh:/init.sh:ro
+    environment:
+      KAFKA_BROKER: kafka:9092
+      KAFKA_LOCAL_CLI: "1"
+    entrypoint: ["/bin/bash", "/init.sh"]
+
   api-gateway:
     build:
       context: ./backend
@@ -89,18 +128,17 @@ services:
       args:
         SERVICE_NAME: api-gateway
     container_name: geodispatch-api-gateway
-    env_file: .env
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      <<: *app-env
+      PORT: "8080"
     ports:
-      - "8080:8080"
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-      kafka:
-        condition: service_healthy
+      - "127.0.0.1:8080:8080"
+    depends_on: *ready
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/healthz || exit 1"]
+      test: ["CMD", "/healthcheck", "8080"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -112,16 +150,17 @@ services:
       args:
         SERVICE_NAME: driver-service
     container_name: geodispatch-driver-service
-    env_file: .env
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      <<: *app-env
+      PORT: "8081"
     ports:
-      - "8081:8081"
-    depends_on:
-      redis:
-        condition: service_healthy
-      kafka:
-        condition: service_healthy
+      - "127.0.0.1:8081:8081"
+    depends_on: *ready
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:8081/healthz || exit 1"]
+      test: ["CMD", "/healthcheck", "8081"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -133,16 +172,17 @@ services:
       args:
         SERVICE_NAME: rider-service
     container_name: geodispatch-rider-service
-    env_file: .env
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      <<: *app-env
+      PORT: "8082"
     ports:
-      - "8082:8082"
-    depends_on:
-      postgres:
-        condition: service_healthy
-      kafka:
-        condition: service_healthy
+      - "127.0.0.1:8082:8082"
+    depends_on: *ready
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:8082/healthz || exit 1"]
+      test: ["CMD", "/healthcheck", "8082"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -154,16 +194,17 @@ services:
       args:
         SERVICE_NAME: matching-service
     container_name: geodispatch-matching-service
-    env_file: .env
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      <<: *app-env
+      PORT: "8083"
     ports:
-      - "8083:8083"
-    depends_on:
-      redis:
-        condition: service_healthy
-      kafka:
-        condition: service_healthy
+      - "127.0.0.1:8083:8083"
+    depends_on: *ready
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:8083/healthz || exit 1"]
+      test: ["CMD", "/healthcheck", "8083"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -175,16 +216,17 @@ services:
       args:
         SERVICE_NAME: pricing-service
     container_name: geodispatch-pricing-service
-    env_file: .env
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      <<: *app-env
+      PORT: "8084"
     ports:
-      - "8084:8084"
-    depends_on:
-      redis:
-        condition: service_healthy
-      kafka:
-        condition: service_healthy
+      - "127.0.0.1:8084:8084"
+    depends_on: *ready
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:8084/healthz || exit 1"]
+      test: ["CMD", "/healthcheck", "8084"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -196,16 +238,17 @@ services:
       args:
         SERVICE_NAME: trip-service
     container_name: geodispatch-trip-service
-    env_file: .env
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      <<: *app-env
+      PORT: "8085"
     ports:
-      - "8085:8085"
-    depends_on:
-      postgres:
-        condition: service_healthy
-      kafka:
-        condition: service_healthy
+      - "127.0.0.1:8085:8085"
+    depends_on: *ready
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:8085/healthz || exit 1"]
+      test: ["CMD", "/healthcheck", "8085"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -217,16 +260,17 @@ services:
       args:
         SERVICE_NAME: notification-service
     container_name: geodispatch-notification-service
-    env_file: .env
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      <<: *app-env
+      PORT: "8086"
     ports:
-      - "8086:8086"
-    depends_on:
-      redis:
-        condition: service_healthy
-      kafka:
-        condition: service_healthy
+      - "127.0.0.1:8086:8086"
+    depends_on: *ready
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:8086/healthz || exit 1"]
+      test: ["CMD", "/healthcheck", "8086"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -238,21 +282,22 @@ services:
       args:
         SERVICE_NAME: analytics-service
     container_name: geodispatch-analytics-service
-    env_file: .env
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      <<: *app-env
+      PORT: "8087"
     ports:
-      - "8087:8087"
-    depends_on:
-      postgres:
-        condition: service_healthy
-      kafka:
-        condition: service_healthy
+      - "127.0.0.1:8087:8087"
+    depends_on: *ready
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:8087/healthz || exit 1"]
+      test: ["CMD", "/healthcheck", "8087"]
       interval: 10s
       timeout: 5s
       retries: 10
 
-  # ── Observability ──────────────────────────────────────────────────────────
+  # Observability
   prometheus:
     image: prom/prometheus:v2.45.0
     container_name: geodispatch-prometheus
@@ -260,7 +305,7 @@ services:
       - ./configs/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./configs/alerts.yml:/etc/prometheus/alerts.yml:ro
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:9090/-/healthy || exit 1"]
       interval: 10s
@@ -276,7 +321,7 @@ services:
       - ./configs/grafana/datasources:/etc/grafana/provisioning/datasources:ro
       - ./configs/grafana/dashboards:/etc/grafana/provisioning/dashboards:ro
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3101:3000"
     depends_on:
       prometheus:
         condition: service_healthy

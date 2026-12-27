@@ -1,4 +1,13 @@
 services:
+  migrate:
+    image: migrate/migrate:v4.18.3
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./migrations:/migrations:ro
+    command: ["-path", "/migrations", "-database", "postgres://geodispatch:geodispatch@postgres:5432/geodispatch?sslmode=disable", "up"]
+
   postgres:
     image: postgres:16-alpine
     environment:
