@@ -1,192 +1,71 @@
 # GeoDispatch
 
-> A production-inspired distributed systems backend for real-time fleet dispatch.  
-> Built to demonstrate the engineering depth expected at companies like Uber, Google, Amazon, and Databricks.
+GeoDispatch is a ride-booking project with a browser app for Chandigarh and a separate Go microservice stack. The app runs with a single Node.js process and PostgreSQL. You can book a simulated ride alone or sign in with separate rider and driver accounts for a live dispatch test.
 
-![CI](https://img.shields.io/github/actions/workflow/status/yourorg/geodispatch/ci.yml?label=CI)
-![Go Version](https://img.shields.io/badge/go-1.23-blue)
-![License](https://img.shields.io/badge/license-MIT-green)
+**[Deploy on Render](docs/render.md)** · [Architecture and design decisions](docs/web-architecture.md) · [Go services](docs/architecture.md) · [Test procedures](docs/testing.md)
 
----
+## Run the application on Windows
 
-## What Is GeoDispatch?
+Use Node.js 24.18 or another compatible 24.x release. Double-click [Start-GeoDispatch.cmd](Start-GeoDispatch.cmd) to install missing dependencies, rebuild the app and start it on port 3100. Keep its window open while using the app. Press Ctrl+C to stop it.
 
-GeoDispatch is **not** a ride-sharing app. It is a backend engineering project that isolates and solves the hardest distributed systems problems embedded inside fleet-dispatch platforms:
+For a clean install and test, run these commands in PowerShell from the repository root.
 
-- **Geospatial indexing at scale** — track thousands of moving drivers with sub-millisecond lookup
-- **Atomic driver reservation** — distributed locking with Redis to prevent double-booking
-- **Event-driven architecture** — Kafka-powered trip lifecycle with exactly-once semantics
-- **Dynamic surge pricing** — rolling supply/demand algorithm with per-region granularity
-- **Real-time notifications** — WebSocket push with multi-instance fan-out via Redis Pub/Sub
-- **Full observability** — Prometheus metrics, Grafana dashboards, and Jaeger distributed tracing
-
----
-
-## Quick Start
-
-```bash
-git clone https://github.com/ishpreet7226/GeoDispatch.git
-cd GeoDispatch
-
-# Copy environment config
-cp .env.example .env
-
-# Start all services
-docker compose up -d
-
-# Verify health
-curl http://localhost:8080/healthz
-
-# Open Grafana
-open http://localhost:3000  # admin / admin
+```powershell
+npm.cmd ci
+npm.cmd run build
+npm.cmd test
+npm.cmd start
 ```
 
----
+Open [http://127.0.0.1:3100](http://127.0.0.1:3100). No API keys or Docker containers are required for local use. Without `DATABASE_URL`, local development stores data in `.data/` using PGlite. Keep one local process per data directory. After changing files in `web/`, rebuild the assets. To use a different port, set `$env:PORT="3131"` before starting.
 
-## Architecture
+## Try a ride
 
-```
-Clients (Driver/Rider)
-        │
-   [API Gateway :8080]
-        │
-   ┌────┴──────────────────────────────────┐
-   │                                       │
-[Driver Svc]  [Rider Svc]  [Trip Svc]  [Notification Svc]
-   │               │            │              │
-   └───────────────┴────────────┴──────────────┘
-                           │
-                    [Kafka Event Bus]
-                           │
-          ┌────────────────┼──────────────────┐
-    [Matching Svc]   [Pricing Svc]    [Analytics Svc]
-          │
-    [Redis Cluster]          [PostgreSQL]
-```
+1. Choose two stops, then select City, Premier or Auto. The estimate updates when the route or vehicle changes.
+2. Select **Book demo ride**, **Start demo trip**, then **Finish demo trip**. Review the receipt, choose a star rating and open **Activity**. The simulation sends no car and takes no payment.
+3. To test two real accounts, open a second browser profile or private window. In that window choose **Drive → Create driver account**, select City, leave the location at Sector 17 Plaza and select **Go online**.
+4. In the original window choose **Sign in → New here? Create account**. Register as a rider. Request City from Sector 17 Plaza to Elante Mall.
+5. Accept, start and finish from the driver window. Confirm that both receipts show ₹118 for this example. Keep the driver tab visible while waiting. Inactive drivers fall out of matching after 45 seconds.
 
-See [docs/architecture.md](docs/architecture.md) for the full Mermaid diagram and service-by-service breakdown.
+The web app uses 32 curated meeting points, approximate routes, fixed cash quotes and status polling. Device coordinates are used locally only when you choose **Find nearest stop**. It does not provide road navigation, continuous vehicle tracking, driver verification, card processing or an emergency service. Use it for a portfolio demonstration or controlled test.
 
----
+## Choose a runtime
 
-## Key Engineering Highlights
+| Feature | Browser app and Render | Go distributed profile |
+| --- | --- | --- |
+| Start | `npm start` after building | `docker compose up --build -d` |
+| Entry point | `app/server.js`, browser on port 3100 locally | API gateway on port 8080 |
+| Storage | Managed PostgreSQL or local PGlite | PostgreSQL, Redis and Kafka |
+| Matching | Nearest eligible driver gets first refusal | Redis GEO and automatic reservation |
+| Trip updates | Same-origin JSON, session cookies and polling | REST, bearer tokens and WebSockets |
+| Pricing | Fixed INR estimate for each vehicle | Separate fare and demand-pricing experiments |
 
-| Concept | Implementation |
-|---|---|
-| Distributed Locking | Redis `SET NX EX` for atomic driver reservation |
-| Geospatial Indexing | Redis GEO sorted set with O(log N) radius search |
-| Event Sourcing | Kafka topics for every trip state transition |
-| Exactly-Once Processing | Kafka idempotent producer + PostgreSQL `ON CONFLICT DO NOTHING` |
-| Concurrency Safety | Optimistic locking with `version` column on `trips` table |
-| Dynamic Pricing | Piecewise surge formula with 5-minute rolling demand window |
-| Real-Time Push | WebSocket + Redis Pub/Sub multi-instance routing |
+The profiles share SQL migrations and database invariants. Give each its own database because they track migration versions separately and use different product rules. The Render Blueprint runs the browser app. It does not run the eight Go services. Historical system-design notes in `docs/` cover the distributed experiments and planned features. Do not treat their performance targets as measured results.
 
----
+## Verify changes
 
-## Repository Structure
-
-```
-GeoDispatch/
-├── backend/
-│   ├── cmd/             # Service entry points
-│   ├── internal/        # Private service logic
-│   ├── pkg/             # Shared packages (auth, kafka, redis, metrics)
-│   └── proto/           # Protobuf definitions
-├── migrations/          # SQL migration files
-├── configs/             # Prometheus, Grafana, environment files
-├── deployments/docker/  # Dockerfiles per service
-├── benchmarks/          # k6 load test scripts
-├── tests/integration/   # Integration tests (testcontainers-go)
-├── scripts/             # setup, seed, migrate helpers
-└── docs/                # This documentation
+```powershell
+npm.cmd run build
+npm.cmd test
+npx.cmd playwright-core install chromium
+npm.cmd run test:browser
+docker compose config -q
 ```
 
----
+The browser suite can use an existing Chromium executable via `CHROMIUM_PATH`. The API tests default to an isolated temporary database. Set `TEST_DATABASE_URL` only for a fresh disposable PostgreSQL database. CI also builds the Go packages, runs race tests and vets them.
 
-## Benchmark Results
+## Run the distributed services separately
 
-| Metric | Result | Target |
-|---|---|---|
-| Driver location update throughput | TBD | ≥ 5,000 updates/sec |
-| Matching latency (p99) | TBD | < 500ms |
-| Pricing gRPC call (p99) | TBD | < 5ms |
-| Kafka consumer lag (peak) | TBD | < 500 messages |
+Use Docker Desktop with Linux containers and Compose 2.24 or newer. Grafana uses local port 3101 and the browser app uses 3100. Copy `.env.example` to `.env` if you want to override local settings. Keep credentials out of Git.
 
-*Benchmarks are run with k6. See [docs/benchmarks.md](docs/benchmarks.md).*
-
----
-
-## Documentation
-
-| Document | Description |
-|---|---|
-| [Architecture](docs/architecture.md) | Full system architecture and data flows |
-| [System Overview](docs/system-overview.md) | Goals, requirements, constraints |
-| [Database](docs/database.md) | PostgreSQL schema, Redis structures |
-| [Matching Service](docs/matching-service.md) | Algorithm, locking, ETA |
-| [Kafka](docs/kafka.md) | Topics, consumers, delivery guarantees |
-| [Observability](docs/observability.md) | Metrics, dashboards, alerts |
-| [Deployment](docs/deployment.md) | Docker Compose, environment config |
-| [Benchmarks](docs/benchmarks.md) | k6 scenarios and results |
-| [Roadmap](docs/roadmap.md) | Milestone progress tracker |
-
----
-
-## Milestones
-
-| # | Milestone | Status |
-|---|---|---|
-| 0 | Project Setup | ✅ |
-| 1 | Driver Service | ✅ |
-| 2 | Rider Service | ✅ |
-| 3 | API Gateway | ✅ |
-| 4 | Redis GEO | ✅ |
-| 5 | Matching Service | ✅ |
-| 6 | Trip Service | ✅ |
-| 7 | Kafka Event Bus + Analytics | ✅ |
-| 8 | Pricing Service + Surge Engine | ✅ |
-| 9 | Observability (Prometheus, Grafana, Alerts) | ✅ |
-| 10 | Load Testing (k6 benchmarks) | ✅ |
-| 11 | Production Readiness + Deployment Polish | ✅ |
-
----
-
-## Running Benchmarks
-
-```bash
-# Install k6
-brew install k6
-
-# Run the smoke test (CI-friendly, ~30 seconds)
-k6 run benchmarks/smoke.js
-
-# Run the full benchmark suite and save JSON results
-./scripts/benchmark.sh
-
-# Individual scenarios
-k6 run benchmarks/driver_location_flood.js    # 1,000 VUs, 5 min
-k6 run benchmarks/ride_request_burst.js       # 200 VUs, 3 min
-k6 run benchmarks/concurrent_matching.js      # 200 VUs, 2 min
-k6 run benchmarks/pricing_throughput.js       # 200 VUs, 1 min
+```powershell
+docker compose config -q
+docker compose up --build -d
+docker compose ps -a
+Invoke-RestMethod http://127.0.0.1:8080/healthz
+docker compose down
 ```
 
----
+Compose starts PostgreSQL, Redis and Kafka, runs the migration and topic setup jobs, then starts the Go services. Both jobs should exit with code 0. Use `/ws/driver` on the gateway for driver locations, `/notifications/ws/driver` for driver notifications and `/ws/rider` for rider notifications. The gateway blocks the internal location index. Bound ports are loopback-only. Do not publish this development topology directly on the internet.
 
-## Observability Stack
-
-| Tool | URL | Purpose |
-|---|---|---|
-| Grafana | http://localhost:3000 (admin/admin) | Dashboards: System Overview, Surge Pricing |
-| Prometheus | http://localhost:9090 | Metrics scraping and alerting |
-| Jaeger | http://localhost:16686 | Distributed trace visualization |
-
----
-
-## Tech Stack
-
-Go · PostgreSQL · Redis · Apache Kafka · Docker · Prometheus · Grafana · Jaeger · k6 · gRPC · WebSockets
-
----
-
-## License
-
-MIT
+For native Go verification, run `go build ./...`, `go vet ./...` and `go test -race -count=1 ./...` from `backend/` with the appropriate toolchain. See [distributed deployment](docs/deployment.md) for the service map and [benchmark scenarios](docs/benchmarks.md) for load-testing ideas.

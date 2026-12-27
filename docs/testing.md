@@ -1,4 +1,10 @@
-# Testing Strategy
+# Testing strategy
+
+For the web application run `npm ci`, `npm run build`, `npm test` and `npm run test:browser` from the repository root. Install the Chromium browser with `npx playwright-core install chromium` first. See the [application guide](../README.md) for Windows commands. The browser tests start a temporary server and use isolated browser contexts.
+
+The following sections describe the original distributed testing plan, including proposed scenarios and targets. For the current runnable checks see [CI](../.github/workflows/ci.yml), [Go integration tests](../backend/tests/integration/) and [web tests](../tests/). Use `make test-integration` in a POSIX shell on a Docker-capable host with the regular Compose stack stopped. The target waits for infrastructure, runs migrations and creates topics before running the integration tests.
+
+## Distributed test plan
 
 > Unit tests, integration tests, load tests, chaos tests, and failure injection.
 
