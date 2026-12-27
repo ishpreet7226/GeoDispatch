@@ -119,6 +119,8 @@ async function perform(fn) {
   } finally {
     busy = false;
     document.body.removeAttribute('aria-busy');
+    // A booking or availability change can turn an idle page into a live one.
+    schedulePoll();
   }
 }
 function field(key, readOnly = false, override = plan[key]) {
@@ -666,9 +668,15 @@ async function poll() {
     }
   }
 }
-document.addEventListener('visibilitychange', poll);
-async function loop() {
-  await poll();
-  setTimeout(loop, state.user?.online || state.rides.some(active) ? 2400 : 12000);
+let pollTimer;
+function schedulePoll() {
+  clearTimeout(pollTimer);
+  pollTimer = setTimeout(loop, state.user?.online || state.rides.some(active) ? 2400 : 12000);
 }
+async function loop() {
+  clearTimeout(pollTimer);
+  await poll();
+  schedulePoll();
+}
+document.addEventListener('visibilitychange', loop);
 loop();

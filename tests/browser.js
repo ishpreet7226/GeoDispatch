@@ -84,7 +84,8 @@ try {
   await signup(rider, 'rider');
   await click(rider, 'book');
   await heading(rider, 'Finding a driver');
-  await heading(driver, 'Ride offer');
+  // A newly online driver must not wait for the 12-second idle poll.
+  await driver.getByRole('heading', { name: 'Ride offer', exact: true }).waitFor({ timeout: 7500 });
   await click(driver, 'accept');
   await heading(rider, 'Driver assigned');
   await click(driver, 'start');
@@ -110,7 +111,7 @@ try {
   console.log(errors);
   throw err;
 } finally {
-  server.close();
-  await db.close();
   await browser.close();
+  await new Promise((resolve) => server.close(resolve));
+  await db.close();
 }
