@@ -1,0 +1,28 @@
+# Preview stack. Upgrade both plans for a long-lived installation.
+services:
+  - type: web
+    name: geodispatch
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm ci --include=dev && npm run build && npm test && npm prune --omit=dev
+    startCommand: npm start
+    healthCheckPath: /readyz
+    envVars:
+      - key: NODE_VERSION
+        value: "24.18.0"
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: geodispatch-db
+          property: connectionString
+
+databases:
+  - name: geodispatch-db
+    databaseName: geodispatch
+    user: geodispatch
+    plan: free
+    postgresMajorVersion: "17"
+    region: singapore
+    ipAllowList: []
